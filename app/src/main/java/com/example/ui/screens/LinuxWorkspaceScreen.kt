@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.ClearAll
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Web
@@ -41,14 +43,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -63,20 +62,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.example.R
 import com.example.data.local.LinuxLogEntity
 import com.example.data.local.OmniPrefs
 import com.example.data.remote.VirtualFile
 import com.example.i18n.LocalAppStrings
-import com.example.ui.components.HeroBannerImage
-import com.example.ui.components.StatusPill
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.RoseError
+import com.example.ui.theme.SkyCyan
 import com.example.ui.theme.TerminalEmerald
 
 @Composable
@@ -94,291 +92,325 @@ fun LinuxWorkspaceScreen(
     onSaveRemoteConfig: (String, String?) -> Unit,
     onPreviewFile: (String) -> Unit,
     onSaveFile: (String, String) -> Unit,
-    onSetDesktopInstalled: (Boolean) -> Unit
+    onSetDesktopInstalled: (Boolean) -> Unit,
+    onOpenDrawer: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
+    // If Desktop Mode is already installed, default straight to full-screen computer desktop!
+    var selectedTab by remember(initialTab, prefs.desktopInstalled) {
+        mutableIntStateOf(if (prefs.desktopInstalled && initialTab == 0) 3 else initialTab)
+    }
     var commandInput by remember { mutableStateOf("") }
     var showRemoteDialog by remember { mutableStateOf(false) }
     var inspectingFile by remember { mutableStateOf<VirtualFile?>(null) }
     val isRemote = prefs.linuxMode == "remote"
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
-    ) {
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+    // FULL-SCREEN WINDOWS-STYLE LINUX DESKTOP (no bulky phone headers/tabs!)
+    if (selectedTab == 3 && prefs.desktopInstalled) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            LinuxDesktopEnvironment(
+                logs = logs,
+                files = files,
+                previewHtml = previewHtml,
+                isRunningCmd = isRunning,
+                isRemoteMode = isRemote,
+                onRunCommand = onRunCommand,
+                onSaveFile = onSaveFile,
+                onPreviewHtml = onPreviewFile,
+                onToggleMode = { onSetMode(if (isRemote) "local" else "remote") },
+                onConfigureRemote = { showRemoteDialog = true },
+                onOpenDrawer = onOpenDrawer,
+                onExitToTerminal = { selectedTab = 0 },
+                onUninstallDesktop = {
+                    onSetDesktopInstalled(false)
+                    selectedTab = 0
+                }
+            )
+        }
+    } else {
+        // Sleek Monitor-Framed Terminal / Files / Preview / Desktop Installer
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF070A0F))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(strings.linuxTitle, style = MaterialTheme.typography.headlineMedium)
-                Text(
-                    strings.linuxSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(
-                onClick = { showRemoteDialog = true },
-                modifier = Modifier.testTag("linux_config_button")
+            // Compact Top Bar inside Monitor Frame (no duplicate title or giant notice box)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(Icons.Outlined.Settings, contentDescription = strings.configureRemote)
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-        // Dual Mode Selector + Status Badge
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FilterChip(
-                selected = !isRemote,
-                onClick = { onSetMode("local") },
-                label = { Text(strings.modeLocalSandbox) },
-                modifier = Modifier.testTag("linux_mode_local")
-            )
-            FilterChip(
-                selected = isRemote,
-                onClick = { onSetMode("remote") },
-                label = { Text(strings.modeRemoteLinux) },
-                modifier = Modifier.testTag("linux_mode_remote")
-            )
-            StatusPill(
-                text = if (isRemote) strings.badgeLiveRemote else strings.badgeLocalSandbox,
-                dotColor = if (isRemote) TerminalEmerald else AmberWarning
-            )
-        }
-
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = (if (isRemote) TerminalEmerald else AmberWarning).copy(alpha = 0.1f),
-            border = BorderStroke(1.dp, (if (isRemote) TerminalEmerald else AmberWarning).copy(alpha = 0.3f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 6.dp)
-        ) {
-            Text(
-                text = if (isRemote && prefs.remoteLinuxUrl.isNotBlank())
-                    "${strings.remoteNotice} (${prefs.remoteLinuxUrl})"
-                else strings.localSandboxNotice,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-            )
-        }
-
-        // Workspace Sub-Tabs
-        TabRow(selectedTabIndex = selectedTab) {
-            Tab(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                text = { Text(strings.tabTerminal) },
-                icon = { Icon(Icons.Outlined.Terminal, null, Modifier.size(18.dp)) },
-                modifier = Modifier.testTag("linux_tab_terminal")
-            )
-            Tab(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                text = { Text("${strings.tabFiles} (${files.size})") },
-                icon = { Icon(Icons.Outlined.Description, null, Modifier.size(18.dp)) },
-                modifier = Modifier.testTag("linux_tab_files")
-            )
-            Tab(
-                selected = selectedTab == 2,
-                onClick = { selectedTab = 2 },
-                text = { Text(strings.tabPreview, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                icon = { Icon(Icons.Outlined.Web, null, Modifier.size(18.dp)) },
-                modifier = Modifier.testTag("linux_tab_preview")
-            )
-            Tab(
-                selected = selectedTab == 3,
-                onClick = { selectedTab = 3 },
-                text = { Text(strings.desktopTab, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                icon = { Icon(Icons.Outlined.DesktopWindows, null, Modifier.size(18.dp)) },
-                modifier = Modifier.testTag("linux_tab_desktop")
-            )
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        when (selectedTab) {
-            0 -> {
-                // Terminal Tab
-                val listState = rememberLazyListState()
-                LaunchedEffect(logs.size) {
-                    if (logs.isNotEmpty()) listState.animateScrollToItem(logs.lastIndex)
-                }
-
-                // Quick commands
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState())
                 ) {
-                    AssistChip(onClick = { onRunCommand("ls -la") }, label = { Text(strings.quickCmdLs, style = MaterialTheme.typography.labelMedium) })
-                    AssistChip(onClick = { onRunCommand("find .") }, label = { Text(strings.quickCmdTree, style = MaterialTheme.typography.labelMedium) })
-                    AssistChip(onClick = { onRunCommand("uname -a") }, label = { Text(strings.quickCmdUname, style = MaterialTheme.typography.labelMedium) })
-                    AssistChip(onClick = {
-                        onRunCommand("demo")
-                        selectedTab = 2
-                    }, label = { Text(strings.quickCmdDemoHtml, style = MaterialTheme.typography.labelMedium) })
-                    IconButton(onClick = onClearLogs) {
-                        Icon(Icons.Outlined.ClearAll, contentDescription = strings.clearTerminal)
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF070A0E),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                ) {
-                    if (logs.isEmpty()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            HeroBannerImage(
-                                drawableRes = R.drawable.img_empty_sandbox,
-                                contentDescription = strings.linuxTitle,
-                                aspectRatio = 16f / 9f,
-                                modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                            )
-                            Text(
-                                text = strings.terminalWelcome,
-                                fontFamily = JetBrainsMonoFamily,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TerminalEmerald
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF141B25),
+                        border = BorderStroke(1.dp, Color(0xFF253244)),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        IconButton(onClick = onOpenDrawer) {
+                            Icon(
+                                Icons.Outlined.Menu,
+                                contentDescription = strings.openMenu,
+                                tint = Color(0xFFE6EDF3),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            contentPadding = PaddingValues(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(logs, key = { it.id }) { log ->
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    }
+
+                    MonitorTabPill(
+                        label = strings.tabTerminal,
+                        icon = Icons.Outlined.Terminal,
+                        selected = selectedTab == 0,
+                        accent = TerminalEmerald,
+                        testTag = "linux_tab_terminal",
+                        onClick = { selectedTab = 0 }
+                    )
+                    MonitorTabPill(
+                        label = "${strings.tabFiles} (${files.size})",
+                        icon = Icons.Outlined.Description,
+                        selected = selectedTab == 1,
+                        accent = AmberWarning,
+                        testTag = "linux_tab_files",
+                        onClick = { selectedTab = 1 }
+                    )
+                    MonitorTabPill(
+                        label = strings.tabPreview,
+                        icon = Icons.Outlined.Web,
+                        selected = selectedTab == 2,
+                        accent = SkyCyan,
+                        testTag = "linux_tab_preview",
+                        onClick = { selectedTab = 2 }
+                    )
+                    MonitorTabPill(
+                        label = strings.desktopTab,
+                        icon = Icons.Outlined.DesktopWindows,
+                        selected = selectedTab == 3,
+                        accent = Color(0xFFA78BFA),
+                        testTag = "linux_tab_desktop",
+                        onClick = { selectedTab = 3 }
+                    )
+                }
+
+                IconButton(
+                    onClick = { showRemoteDialog = true },
+                    modifier = Modifier.testTag("linux_config_button")
+                ) {
+                    Icon(
+                        Icons.Outlined.Settings,
+                        contentDescription = strings.configureRemote,
+                        tint = if (isRemote) TerminalEmerald else Color(0xFF9FB0C3)
+                    )
+                }
+            }
+
+            when (selectedTab) {
+                0 -> {
+                    // Realistic Computer Terminal Window
+                    val listState = rememberLazyListState()
+                    LaunchedEffect(logs.size) {
+                        if (logs.isNotEmpty()) listState.animateScrollToItem(logs.lastIndex)
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF0A0F16),
+                        border = BorderStroke(1.dp, Color(0xFF243244)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            // Window Title Bar (looks like a PC terminal window!)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF121A24))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFFF5F57)))
+                                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFFEBC2E)))
+                                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF28C840)))
+                                    Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = "$ ${log.command}",
+                                        text = if (isRemote) "remote@linux:/workspace — bash" else "user@aetherdeck:/workspace — bash",
                                         fontFamily = JetBrainsMonoFamily,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = TerminalEmerald
-                                    )
-                                    Text(
-                                        text = log.output,
-                                        fontFamily = JetBrainsMonoFamily,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (log.isError) RoseError else Color(0xFFE6EDF3)
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF9FB0C3),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                IconButton(
+                                    onClick = onClearLogs
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.ClearAll,
+                                        contentDescription = strings.clearTerminal,
+                                        tint = Color(0xFF8B9BB0),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+
+                            // Terminal Screen Output
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = PaddingValues(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            ) {
+                                item(key = "welcome_banner") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "AetherOS GNU/Linux 24.04 LTS (${if (isRemote) "Remote API" else "Local Sandbox"})",
+                                            fontFamily = JetBrainsMonoFamily,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SkyCyan
+                                        )
+                                        Text(
+                                            text = strings.terminalWelcome,
+                                            fontFamily = JetBrainsMonoFamily,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TerminalEmerald
+                                        )
+                                    }
+                                }
+                                items(logs, key = { it.id }) { log ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(
+                                            text = "user@aetherdeck:~$ ${log.command}",
+                                            fontFamily = JetBrainsMonoFamily,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TerminalEmerald
+                                        )
+                                        Text(
+                                            text = log.output,
+                                            fontFamily = JetBrainsMonoFamily,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (log.isError) RoseError else Color(0xFFE6EDF3)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Quick Commands inside Terminal bottom strip
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF0E141C))
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AssistChip(onClick = { onRunCommand("ls -la") }, label = { Text(strings.quickCmdLs, style = MaterialTheme.typography.labelSmall) })
+                                AssistChip(onClick = { onRunCommand("find .") }, label = { Text(strings.quickCmdTree, style = MaterialTheme.typography.labelSmall) })
+                                AssistChip(onClick = { onRunCommand("uname -a") }, label = { Text(strings.quickCmdUname, style = MaterialTheme.typography.labelSmall) })
+                                AssistChip(
+                                    onClick = {
+                                        onRunCommand("demo")
+                                        selectedTab = 2
+                                    },
+                                    label = { Text(strings.quickCmdDemoHtml, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
+
+                    // Command Input Bar
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = commandInput,
+                            onValueChange = { commandInput = it },
+                            placeholder = { Text(strings.commandHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("linux_command_input")
+                        )
+                        FilledIconButton(
+                            onClick = {
+                                val cmd = commandInput
+                                commandInput = ""
+                                onRunCommand(cmd)
+                            },
+                            enabled = commandInput.isNotBlank() && !isRunning,
+                            modifier = Modifier
+                                .size(50.dp)
+                                .testTag("linux_run_button")
+                        ) {
+                            if (isRunning) {
+                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = strings.runCommand)
                             }
                         }
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = commandInput,
-                        onValueChange = { commandInput = it },
-                        placeholder = { Text(strings.commandHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("linux_command_input")
-                    )
-                    FilledIconButton(
-                        onClick = {
-                            val cmd = commandInput
-                            commandInput = ""
-                            onRunCommand(cmd)
-                        },
-                        enabled = commandInput.isNotBlank() && !isRunning,
-                        modifier = Modifier
-                            .size(50.dp)
-                            .testTag("linux_run_button")
-                    ) {
-                        if (isRunning) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = strings.runCommand)
+                1 -> {
+                    if (files.isEmpty()) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text(strings.emptyFiles, color = Color(0xFF9FB0C3))
                         }
-                    }
-                }
-            }
-
-            1 -> {
-                // Files Tab
-                if (files.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(strings.emptyFiles, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(files, key = { it.path }) { file ->
-                            Card(
-                                shape = RoundedCornerShape(14.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { inspectingFile = file }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) {
+                            items(files, key = { it.path }) { file ->
+                                Card(
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF101722)),
+                                    border = BorderStroke(1.dp, Color(0xFF243244)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { inspectingFile = file }
                                 ) {
-                                    Icon(
-                                        if (file.isPreviewableHtml) Icons.Outlined.Web else Icons.Outlined.Description,
-                                        contentDescription = file.name,
-                                        tint = if (file.isPreviewableHtml) TerminalEmerald else MaterialTheme.colorScheme.primary
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(file.name, style = MaterialTheme.typography.titleSmall)
-                                        Text(
-                                            "${file.path} • ${file.content.length} B",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            if (file.isPreviewableHtml) Icons.Outlined.Web else Icons.Outlined.Description,
+                                            contentDescription = file.name,
+                                            tint = if (file.isPreviewableHtml) TerminalEmerald else SkyCyan
                                         )
-                                    }
-                                    if (file.isPreviewableHtml) {
-                                        TextButton(onClick = {
-                                            onPreviewFile(file.content)
-                                            selectedTab = 2
-                                        }) {
-                                            Text(strings.tabPreview)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(file.name, style = MaterialTheme.typography.titleSmall, color = Color.White)
+                                            Text(
+                                                "${file.path} • ${file.content.length} B",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFF8B9BB0)
+                                            )
+                                        }
+                                        if (file.isPreviewableHtml) {
+                                            TextButton(onClick = {
+                                                onPreviewFile(file.content)
+                                                selectedTab = 2
+                                            }) {
+                                                Text(strings.tabPreview)
+                                            }
                                         }
                                     }
                                 }
@@ -386,62 +418,35 @@ fun LinuxWorkspaceScreen(
                         }
                     }
                 }
-            }
 
-            2 -> {
-                // Sandboxed Live HTML Preview Tab
-                if (previewHtml.isNullOrBlank()) {
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(24.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(strings.emptyPreview, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(12.dp))
-                        Button(onClick = { onRunCommand("demo") }) {
-                            Text(strings.runPreviewSample)
+                2 -> {
+                    if (previewHtml.isNullOrBlank()) {
+                        Column(
+                            modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(strings.emptyPreview, color = Color(0xFF9FB0C3))
+                            Spacer(Modifier.height(12.dp))
+                            Button(onClick = { onRunCommand("demo") }) {
+                                Text(strings.runPreviewSample)
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, Color(0xFF243244)),
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) {
+                            SandboxedHtmlPreview(html = previewHtml, modifier = Modifier.fillMaxSize())
                         }
                     }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(bottom = 12.dp)
-                    ) {
-                        SandboxedHtmlPreview(html = previewHtml, modifier = Modifier.fillMaxSize())
-                    }
                 }
-            }
 
-            3 -> {
-                // Optional Installable Windows-style Linux Desktop with AI Control
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(bottom = 10.dp)
-                ) {
-                    if (!prefs.desktopInstalled) {
+                3 -> {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         DesktopInstallCard(
                             onInstalled = { onSetDesktopInstalled(true) }
-                        )
-                    } else {
-                        LinuxDesktopEnvironment(
-                            logs = logs,
-                            files = files,
-                            previewHtml = previewHtml,
-                            isRunningCmd = isRunning,
-                            onRunCommand = onRunCommand,
-                            onSaveFile = onSaveFile,
-                            onPreviewHtml = onPreviewFile,
-                            onExitToTerminal = { selectedTab = 0 },
-                            onUninstallDesktop = {
-                                onSetDesktopInstalled(false)
-                                selectedTab = 0
-                            }
                         )
                     }
                 }
@@ -513,6 +518,46 @@ fun LinuxWorkspaceScreen(
                 TextButton(onClick = { inspectingFile = null }) { Text(strings.close) }
             }
         )
+    }
+}
+
+@Composable
+private fun MonitorTabPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    accent: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) accent.copy(alpha = 0.16f) else Color(0xFF121A24),
+        border = BorderStroke(1.dp, if (selected) accent.copy(alpha = 0.6f) else Color(0xFF243244)),
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) accent else Color(0xFF8B9BB0),
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color = if (selected) Color.White else Color(0xFF9FB0C3),
+                maxLines = 1
+            )
+        }
     }
 }
 

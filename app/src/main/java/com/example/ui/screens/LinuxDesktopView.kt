@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -36,13 +37,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Minimize
 import androidx.compose.material.icons.outlined.Navigation
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Web
@@ -69,12 +73,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -219,9 +226,13 @@ fun LinuxDesktopEnvironment(
     files: List<VirtualFile>,
     previewHtml: String?,
     isRunningCmd: Boolean,
+    isRemoteMode: Boolean = false,
     onRunCommand: (String) -> Unit,
     onSaveFile: (String, String) -> Unit,
     onPreviewHtml: (String) -> Unit,
+    onToggleMode: () -> Unit = {},
+    onConfigureRemote: () -> Unit = {},
+    onOpenDrawer: () -> Unit = {},
     onExitToTerminal: () -> Unit,
     onUninstallDesktop: () -> Unit
 ) {
@@ -230,7 +241,7 @@ fun LinuxDesktopEnvironment(
 
     var openWindows by remember { mutableStateOf(listOf(DesktopAppWindow.TERMINAL)) }
     var activeWindow by remember { mutableStateOf(DesktopAppWindow.TERMINAL) }
-    var isMaximized by remember { mutableStateOf(true) }
+    var isMaximized by remember { mutableStateOf(false) }
     var showStartMenu by remember { mutableStateOf(false) }
     var showAiBar by remember { mutableStateOf(false) }
 
@@ -364,23 +375,61 @@ fun LinuxDesktopEnvironment(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(16.dp))
             .background(
                 Brush.linearGradient(
-                    listOf(Color(0xFF0A1628), Color(0xFF0B1F2E), Color(0xFF07111A))
+                    listOf(Color(0xFF06101E), Color(0xFF0B2239), Color(0xFF091426))
                 )
             )
     ) {
         val desktopW = constraints.maxWidth.toFloat()
         val desktopH = (constraints.maxHeight - 54).coerceAtLeast(100).toFloat()
 
-        // Desktop Wallpaper Icons Column (Windows/Zorin style)
+        // Atmospheric OS Desktop Wallpaper Layer
+        Image(
+            painter = painterResource(id = R.drawable.img_omniai_hero),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(0.35f)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        listOf(
+                            SkyCyan.copy(alpha = 0.14f),
+                            Color(0xFF060B12).copy(alpha = 0.55f),
+                            Color(0xFF04070B).copy(alpha = 0.85f)
+                        )
+                    )
+                )
+        )
+
+        // Subtle Top-Left Drawer Menu Button + Desktop Wallpaper Icons Column
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = 10.dp, top = 10.dp, bottom = 64.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xCC111824),
+                border = BorderStroke(1.dp, Color(0xFF2B3B50)),
+                modifier = Modifier.size(48.dp)
+            ) {
+                IconButton(onClick = onOpenDrawer) {
+                    Icon(
+                        imageVector = Icons.Outlined.Menu,
+                        contentDescription = strings.openMenu,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
             DesktopIconTile(Icons.Outlined.Terminal, strings.desktopAppTerminal, SkyCyan) {
                 openApp(DesktopAppWindow.TERMINAL)
             }
@@ -393,9 +442,12 @@ fun LinuxDesktopEnvironment(
             DesktopIconTile(Icons.Outlined.Web, strings.desktopAppPreview, TerminalEmerald) {
                 openApp(DesktopAppWindow.PREVIEW)
             }
+            DesktopIconTile(Icons.Outlined.Settings, strings.configureRemote, Color(0xFF9FB0C3)) {
+                onConfigureRemote()
+            }
         }
 
-        // Top-right Simulation Badge + AI Control Button
+        // Top-right Mode Badge + AI Control Button
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -403,10 +455,30 @@ fun LinuxDesktopEnvironment(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            StatusPill(
-                text = strings.desktopSimulationBadge,
-                dotColor = AmberWarning
-            )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0xCC101824),
+                border = BorderStroke(1.dp, (if (isRemoteMode) TerminalEmerald else AmberWarning).copy(alpha = 0.5f)),
+                modifier = Modifier.clickable(onClick = onToggleMode)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (isRemoteMode) TerminalEmerald else AmberWarning)
+                    )
+                    Text(
+                        text = if (isRemoteMode) strings.badgeLiveRemote else "AetherOS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
+            }
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = if (aiActive) RoseError.copy(alpha = 0.25f) else SkyCyan.copy(alpha = 0.2f),
@@ -743,8 +815,8 @@ fun LinuxDesktopEnvironment(
                     ) {
                         OmniLogoAvatar(R.drawable.ic_omniai_fg, sizeDp = 28)
                         Column {
-                            Text("OmniOS Desktop", style = MaterialTheme.typography.titleSmall, color = Color.White)
-                            Text("Linux Mint / Zorin style", style = MaterialTheme.typography.labelSmall, color = SkyCyan)
+                            Text("AetherOS Desktop", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                            Text("Windows-style Linux", style = MaterialTheme.typography.labelSmall, color = SkyCyan)
                         }
                     }
                     HorizontalDivider(color = Color(0xFF243040))
@@ -753,6 +825,14 @@ fun LinuxDesktopEnvironment(
                     StartMenuRow(Icons.Outlined.Code, strings.desktopAppEditor) { openApp(DesktopAppWindow.EDITOR) }
                     StartMenuRow(Icons.Outlined.Web, strings.desktopAppPreview) { openApp(DesktopAppWindow.PREVIEW) }
                     HorizontalDivider(color = Color(0xFF243040))
+                    StartMenuRow(Icons.Outlined.Cloud, if (isRemoteMode) strings.modeLocalSandbox else strings.modeRemoteLinux, tint = SkyCyan) {
+                        showStartMenu = false
+                        onToggleMode()
+                    }
+                    StartMenuRow(Icons.Outlined.Settings, strings.configureRemote) {
+                        showStartMenu = false
+                        onConfigureRemote()
+                    }
                     StartMenuRow(Icons.Outlined.Terminal, strings.desktopBackToTerminal, tint = AmberWarning) {
                         showStartMenu = false
                         onExitToTerminal()

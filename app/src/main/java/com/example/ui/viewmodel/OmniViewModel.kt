@@ -32,6 +32,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 sealed interface TestStatus {
@@ -80,6 +82,9 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val _draftMessage = MutableStateFlow("")
+    val draftMessage: StateFlow<String> = _draftMessage.asStateFlow()
+
     private val _isStreaming = MutableStateFlow(false)
     val isStreaming: StateFlow<Boolean> = _isStreaming.asStateFlow()
 
@@ -115,6 +120,10 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
 
     fun emitMessage(message: String) {
         _events.tryEmit(message)
+    }
+
+    fun updateDraftMessage(value: String) {
+        _draftMessage.value = value
     }
 
     // --- Conversations & Chat ---
@@ -157,20 +166,23 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         return container.keyVault.hasSecret(SecureKeyVault.providerSlot(provider.id))
     }
 
-    fun sendMessage(rawPrompt: String, missingKeyMsg: String) {
+    fun sendMessage(rawPrompt: String, missingKeyMsg: String): Boolean {
         val prompt = rawPrompt.trim()
-        if (prompt.isEmpty() || _isStreaming.value) return
+        if (prompt.isEmpty() || _isStreaming.value) return false
 
         val currentPrefs = prefs.value
         val provider = providers.value.firstOrNull { it.id == currentPrefs.selectedProviderId }
             ?: providers.value.firstOrNull()
-        if (provider == null) return
+        if (provider == null) return false
 
         val apiKey = container.keyVault.getSecret(SecureKeyVault.providerSlot(provider.id))
         if (provider.requiresApiKey && apiKey.isNullOrBlank()) {
             _events.tryEmit(missingKeyMsg)
-            return
+            return false
         }
+
+        // Clear draft only after validation passes and sending is committed
+        _draftMessage.value = ""
 
         val modelId = currentPrefs.selectedModelId.ifBlank { provider.defaultModel }
         streamJob?.cancel()
@@ -216,6 +228,9 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             _activeConversationId.value = convId
             _isStreaming.value = true
 
+            val writeMutex = Mutex()
+            var lastWrittenLength = 0
+
             try {
                 val history = container.database.messageDao().getForConversationOnce(convId)
                     .filter { it.id != assistantMsgId }
@@ -229,7 +244,12 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     systemPrompt = systemPrompt,
                     onDelta = { partial ->
                         viewModelScope.launch {
-                            container.database.messageDao().updateContent(assistantMsgId, partial)
+                            writeMutex.withLock {
+                                if (partial.length >= lastWrittenLength) {
+                                    lastWrittenLength = partial.length
+                                    container.database.messageDao().updateContent(assistantMsgId, partial)
+                                }
+                            }
                         }
                     }
                 )
@@ -241,7 +261,10 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                         "⚠️ Empty response from ${provider.name}."
                     else -> result.fullText
                 }
-                container.database.messageDao().updateContent(assistantMsgId, finalContent)
+                writeMutex.withLock {
+                    lastWrittenLength = Int.MAX_VALUE
+                    container.database.messageDao().updateContent(assistantMsgId, finalContent)
+                }
                 container.database.conversationDao().upsert(
                     ConversationEntity(
                         id = convId,
@@ -259,14 +282,18 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                container.database.messageDao().updateContent(
-                    assistantMsgId,
-                    "⚠️ ${e.localizedMessage ?: "Request failed"}"
-                )
+                writeMutex.withLock {
+                    lastWrittenLength = Int.MAX_VALUE
+                    container.database.messageDao().updateContent(
+                        assistantMsgId,
+                        "⚠️ ${e.localizedMessage ?: "Request failed"}"
+                    )
+                }
             } finally {
                 _isStreaming.value = false
             }
         }
+        return true
     }
 
     private fun buildSystemPrompt(): String {

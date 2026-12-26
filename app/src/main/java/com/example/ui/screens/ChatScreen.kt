@@ -94,8 +94,10 @@ fun ChatScreen(
     currentUser: FirebaseUser?,
     isStreaming: Boolean,
     hasActiveKey: Boolean,
+    draftInput: String,
+    onDraftChange: (String) -> Unit,
     onOpenDrawer: () -> Unit,
-    onSendMessage: (String) -> Unit,
+    onSendMessage: (String) -> Boolean,
     onStopStreaming: () -> Unit,
     onSelectModel: (String, String) -> Unit,
     onNewChat: () -> Unit,
@@ -114,7 +116,6 @@ fun ChatScreen(
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
 
-    var input by remember { mutableStateOf("") }
     var showModelMenu by remember { mutableStateOf(false) }
     var showModeMenu by remember { mutableStateOf(false) }
     var showContextMenu by remember { mutableStateOf(false) }
@@ -494,7 +495,7 @@ fun ChatScreen(
                                 .fillMaxWidth()
                                 .padding(end = 8.dp)
                         ) {
-                            if (input.isEmpty()) {
+                            if (draftInput.isEmpty()) {
                                 Text(
                                     text = if (!isOnline && !isLocalProvider) strings.offlineChatHint else strings.describeTaskHint,
                                     style = MaterialTheme.typography.bodyLarge,
@@ -504,8 +505,8 @@ fun ChatScreen(
                                 )
                             }
                             BasicTextField(
-                                value = input,
-                                onValueChange = { input = it },
+                                value = draftInput,
+                                onValueChange = onDraftChange,
                                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = primaryText),
                                 cursorBrush = SolidColor(SkyCyan),
                                 maxLines = 5,
@@ -546,7 +547,7 @@ fun ChatScreen(
                                             text = { Text(strings.promptSuggest1, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) },
                                             onClick = {
-                                                input = strings.promptSuggest1
+                                                onDraftChange(strings.promptSuggest1)
                                                 showPlusMenu = false
                                             }
                                         )
@@ -554,7 +555,7 @@ fun ChatScreen(
                                             text = { Text(strings.promptSuggest2, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) },
                                             onClick = {
-                                                input = strings.promptSuggest2
+                                                onDraftChange(strings.promptSuggest2)
                                                 showPlusMenu = false
                                             }
                                         )
@@ -562,7 +563,7 @@ fun ChatScreen(
                                             text = { Text(strings.promptSuggest3, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             leadingIcon = { Icon(Icons.Outlined.Terminal, null) },
                                             onClick = {
-                                                input = strings.promptSuggest3
+                                                onDraftChange(strings.promptSuggest3)
                                                 showPlusMenu = false
                                             }
                                         )
@@ -660,7 +661,7 @@ fun ChatScreen(
                             }
 
                             // Circular Up-Arrow Send Button (↑)
-                            val canSend = input.isNotBlank()
+                            val canSend = draftInput.isNotBlank()
                             Surface(
                                 shape = CircleShape,
                                 color = when {
@@ -677,9 +678,7 @@ fun ChatScreen(
                                         if (isStreaming) {
                                             onStopStreaming()
                                         } else {
-                                            val toSend = input
-                                            input = ""
-                                            onSendMessage(toSend)
+                                            onSendMessage(draftInput)
                                         }
                                     }
                                     .testTag(if (isStreaming) "chat_stop_button" else "chat_send_button")

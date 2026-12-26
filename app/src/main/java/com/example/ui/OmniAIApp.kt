@@ -111,6 +111,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
     val linuxLogs by viewModel.linuxLogs.collectAsStateWithLifecycle()
     val linuxFiles by viewModel.linuxFiles.collectAsStateWithLifecycle()
     val previewHtml by viewModel.previewHtml.collectAsStateWithLifecycle()
+    val draftMessage by viewModel.draftMessage.collectAsStateWithLifecycle()
     val isStreaming by viewModel.isStreaming.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val isRunningLinux by viewModel.isRunningLinux.collectAsStateWithLifecycle()
@@ -128,9 +129,19 @@ fun OmniAIApp(viewModel: OmniViewModel) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(strings) {
         viewModel.events.collect { msg ->
-            snackbarHostState.showSnackbar(msg)
+            if (msg == strings.missingKeyTitle) {
+                val res = snackbarHostState.showSnackbar(
+                    message = strings.missingKeyHint,
+                    actionLabel = strings.openSettings
+                )
+                if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                    currentTab = OmniDestination.SETTINGS
+                }
+            } else {
+                snackbarHostState.showSnackbar(msg)
+            }
         }
     }
 
@@ -359,8 +370,8 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 topBar = {
-                    // Hide bulky TopAppBar on CHAT so it matches the sleek minimal screenshot
-                    if (currentTab != OmniDestination.CHAT) {
+                    // Hide bulky TopAppBar on CHAT and LINUX so both fill the screen cleanly
+                    if (currentTab != OmniDestination.CHAT && currentTab != OmniDestination.LINUX) {
                         TopAppBar(
                             navigationIcon = {
                                 IconButton(
@@ -427,6 +438,8 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         currentUser = currentUser,
                                         isStreaming = isStreaming,
                                         hasActiveKey = hasActiveKey,
+                                        draftInput = draftMessage,
+                                        onDraftChange = viewModel::updateDraftMessage,
                                         onOpenDrawer = { scope.launch { drawerState.open() } },
                                         onSendMessage = { prompt ->
                                             viewModel.sendMessage(prompt, strings.missingKeyTitle)
@@ -497,7 +510,8 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         onSaveRemoteConfig = viewModel::saveRemoteLinuxConfig,
                                         onPreviewFile = viewModel::sendCodeToLinuxPreview,
                                         onSaveFile = viewModel::saveCodeToLinuxFile,
-                                        onSetDesktopInstalled = viewModel::setDesktopInstalled
+                                        onSetDesktopInstalled = viewModel::setDesktopInstalled,
+                                        onOpenDrawer = { scope.launch { drawerState.open() } }
                                     )
 
                                     OmniDestination.SETTINGS -> SettingsScreen(
