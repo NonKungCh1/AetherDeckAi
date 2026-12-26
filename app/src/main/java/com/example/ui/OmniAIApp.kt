@@ -1,0 +1,628 @@
+package com.example.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.Button
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.local.ConversationEntity
+import com.example.i18n.LocalAppLanguage
+import com.example.i18n.LocalAppStrings
+import com.example.i18n.stringsFor
+import com.example.ui.components.OfflineBanner
+import com.example.ui.components.OmniLogoAvatar
+import com.example.ui.screens.ChatScreen
+import com.example.ui.screens.ExtensionsScreen
+import com.example.ui.screens.LinuxWorkspaceScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.SkyCyan
+import com.example.ui.theme.TerminalEmerald
+import com.example.ui.viewmodel.OmniViewModel
+import kotlinx.coroutines.launch
+
+enum class OmniDestination(
+    val route: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    CHAT("chat", Icons.Filled.ChatBubble, Icons.Outlined.ChatBubbleOutline),
+    TOOLS("tools", Icons.Filled.Extension, Icons.Outlined.Extension),
+    LINUX("linux", Icons.Filled.Terminal, Icons.Outlined.Terminal),
+    SETTINGS("settings", Icons.Filled.Settings, Icons.Outlined.Settings)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OmniAIApp(viewModel: OmniViewModel) {
+    val prefs by viewModel.prefs.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val configuredKeys by viewModel.configuredKeys.collectAsStateWithLifecycle()
+    val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val activeConvId by viewModel.activeConversationId.collectAsStateWithLifecycle()
+    val messages by viewModel.activeMessages.collectAsStateWithLifecycle()
+    val providers by viewModel.providers.collectAsStateWithLifecycle()
+    val mcpServers by viewModel.mcpServers.collectAsStateWithLifecycle()
+    val skills by viewModel.skills.collectAsStateWithLifecycle()
+    val linuxLogs by viewModel.linuxLogs.collectAsStateWithLifecycle()
+    val linuxFiles by viewModel.linuxFiles.collectAsStateWithLifecycle()
+    val previewHtml by viewModel.previewHtml.collectAsStateWithLifecycle()
+    val isStreaming by viewModel.isStreaming.collectAsStateWithLifecycle()
+    val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
+    val isRunningLinux by viewModel.isRunningLinux.collectAsStateWithLifecycle()
+    val providerTestStatus by viewModel.providerTestStatus.collectAsStateWithLifecycle()
+    val mcpTestStatus by viewModel.mcpTestStatus.collectAsStateWithLifecycle()
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+
+    val strings = remember(prefs.language) { stringsFor(prefs.language) }
+    var currentTab by remember { mutableStateOf(OmniDestination.CHAT) }
+    var toolsInitialSection by remember { mutableIntStateOf(0) }
+    var linuxInitialTab by remember { mutableIntStateOf(0) }
+    var drawerSearch by remember { mutableStateOf("") }
+
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    if (drawerState.isOpen) {
+        BackHandler { scope.launch { drawerState.close() } }
+    } else if (currentTab != OmniDestination.CHAT) {
+        BackHandler { currentTab = OmniDestination.CHAT }
+    }
+
+    val navItems = listOf(
+        OmniDestination.CHAT to strings.navChat,
+        OmniDestination.TOOLS to strings.navTools,
+        OmniDestination.LINUX to strings.navLinux
+    )
+
+    val filteredChats = remember(conversations, drawerSearch) {
+        if (drawerSearch.isBlank()) conversations
+        else conversations.filter {
+            it.title.contains(drawerSearch, true) || it.lastPreview.contains(drawerSearch, true)
+        }
+    }
+    val pinnedChats = remember(filteredChats) { filteredChats.filter { it.isPinned } }
+    val recentChats = remember(filteredChats) { filteredChats.filter { !it.isPinned } }
+
+    CompositionLocalProvider(
+        LocalAppStrings provides strings,
+        LocalAppLanguage provides prefs.language
+    ) {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            drawerContent = {
+                ModalDrawerSheet(
+                    modifier = Modifier.width(304.dp),
+                    drawerContainerColor = MaterialTheme.colorScheme.surface
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Drawer Header
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OmniLogoAvatar(R.drawable.ic_omniai_fg, sizeDp = 32)
+                                Column {
+                                    Text(strings.appName, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "${strings.creatorLabel} ${strings.creatorName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    viewModel.startNewChat()
+                                    currentTab = OmniDestination.CHAT
+                                    scope.launch { drawerState.close() }
+                                },
+                                modifier = Modifier.testTag("drawer_new_chat_icon")
+                            ) {
+                                Icon(Icons.Outlined.Add, contentDescription = strings.newChat)
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                viewModel.startNewChat()
+                                currentTab = OmniDestination.CHAT
+                                scope.launch { drawerState.close() }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("drawer_new_chat_button")
+                        ) {
+                            Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.newChat)
+                        }
+
+                        OutlinedTextField(
+                            value = drawerSearch,
+                            onValueChange = { drawerSearch = it },
+                            placeholder = { Text(strings.searchChats, style = MaterialTheme.typography.bodySmall) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        // Saved Chats List
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (filteredChats.isEmpty()) {
+                                item {
+                                    Text(
+                                        text = strings.noChatsYet,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 18.dp)
+                                    )
+                                }
+                            }
+                            if (pinnedChats.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = strings.pinnedChats,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SkyCyan,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                                items(pinnedChats, key = { "p_${it.id}" }) { conv ->
+                                    DrawerChatRow(
+                                        conv = conv,
+                                        isActive = conv.id == activeConvId && currentTab == OmniDestination.CHAT,
+                                        onSelect = {
+                                            viewModel.selectConversation(conv.id)
+                                            currentTab = OmniDestination.CHAT
+                                            scope.launch { drawerState.close() }
+                                        },
+                                        onTogglePin = { viewModel.togglePinConversation(conv) },
+                                        onDelete = { viewModel.deleteConversation(conv.id) }
+                                    )
+                                }
+                            }
+                            if (recentChats.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = strings.recentChats,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                                items(recentChats, key = { it.id }) { conv ->
+                                    DrawerChatRow(
+                                        conv = conv,
+                                        isActive = conv.id == activeConvId && currentTab == OmniDestination.CHAT,
+                                        onSelect = {
+                                            viewModel.selectConversation(conv.id)
+                                            currentTab = OmniDestination.CHAT
+                                            scope.launch { drawerState.close() }
+                                        },
+                                        onTogglePin = { viewModel.togglePinConversation(conv) },
+                                        onDelete = { viewModel.deleteConversation(conv.id) }
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider()
+
+                        // Workspace Navigation Shortcuts in Drawer (Chat, Tools, Linux, Settings)
+                        navItems.forEach { (dest, label) ->
+                            val selected = currentTab == dest
+                            DrawerShortcutRow(
+                                icon = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                label = label,
+                                selected = selected,
+                                onClick = {
+                                    if (dest == OmniDestination.TOOLS) toolsInitialSection = 0
+                                    currentTab = dest
+                                    scope.launch { drawerState.close() }
+                                },
+                                testTag = "drawer_nav_${dest.route}"
+                            )
+                        }
+                        DrawerShortcutRow(
+                            icon = if (currentTab == OmniDestination.SETTINGS) Icons.Filled.Settings else Icons.Outlined.Settings,
+                            label = strings.navSettings,
+                            selected = currentTab == OmniDestination.SETTINGS,
+                            onClick = {
+                                currentTab = OmniDestination.SETTINGS
+                                scope.launch { drawerState.close() }
+                            },
+                            testTag = "drawer_nav_settings"
+                        )
+
+                        // Signed-in User Status Strip
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    currentTab = OmniDestination.SETTINGS
+                                    scope.launch { drawerState.close() }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.AccountCircle,
+                                    contentDescription = null,
+                                    tint = if (currentUser != null) TerminalEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Text(
+                                    text = currentUser?.displayName ?: currentUser?.email ?: strings.offline,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        ) {
+            Scaffold(
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                topBar = {
+                    // Hide bulky TopAppBar on CHAT so it matches the sleek minimal screenshot
+                    if (currentTab != OmniDestination.CHAT) {
+                        TopAppBar(
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = { scope.launch { drawerState.open() } },
+                                    modifier = Modifier.testTag("top_menu_drawer_button")
+                                ) {
+                                    Icon(Icons.Outlined.Menu, contentDescription = strings.openMenu)
+                                }
+                            },
+                            title = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    OmniLogoAvatar(R.drawable.ic_omniai_fg, sizeDp = 26)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = when (currentTab) {
+                                            OmniDestination.TOOLS -> strings.toolsTitle
+                                            OmniDestination.LINUX -> strings.navLinux
+                                            OmniDestination.SETTINGS -> strings.navSettings
+                                            OmniDestination.CHAT -> strings.appName
+                                        },
+                                        style = MaterialTheme.typography.titleLarge
+                                    )
+                                }
+                            },
+                            actions = {
+                                if (currentTab != OmniDestination.SETTINGS) {
+                                    IconButton(
+                                        onClick = { currentTab = OmniDestination.SETTINGS },
+                                        modifier = Modifier.testTag("top_settings_button")
+                                    ) {
+                                        Icon(Icons.Outlined.Settings, contentDescription = strings.navSettings)
+                                    }
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            )
+                        )
+                    }
+                }
+            ) { innerPadding ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    OfflineBanner(isOnline = isOnline)
+                    Box(modifier = Modifier.weight(1f)) {
+                                val selectedProvider = remember(providers, prefs.selectedProviderId) {
+                                    providers.firstOrNull { it.id == prefs.selectedProviderId } ?: providers.firstOrNull()
+                                }
+                                val hasActiveKey = remember(selectedProvider, configuredKeys) {
+                                    viewModel.hasKeyForProvider(selectedProvider)
+                                }
+
+                                when (currentTab) {
+                                    OmniDestination.CHAT -> ChatScreen(
+                                        prefs = prefs,
+                                        isOnline = isOnline,
+                                        messages = messages,
+                                        providers = providers,
+                                        mcpServers = mcpServers,
+                                        skills = skills,
+                                        currentUser = currentUser,
+                                        isStreaming = isStreaming,
+                                        hasActiveKey = hasActiveKey,
+                                        onOpenDrawer = { scope.launch { drawerState.open() } },
+                                        onSendMessage = { prompt ->
+                                            viewModel.sendMessage(prompt, strings.missingKeyTitle)
+                                        },
+                                        onStopStreaming = viewModel::stopStreaming,
+                                        onSelectModel = viewModel::selectModel,
+                                        onNewChat = viewModel::startNewChat,
+                                        onOpenSettings = { currentTab = OmniDestination.SETTINGS },
+                                        onOpenSkills = {
+                                            toolsInitialSection = 2
+                                            currentTab = OmniDestination.TOOLS
+                                        },
+                                        onOpenMcp = {
+                                            toolsInitialSection = 1
+                                            currentTab = OmniDestination.TOOLS
+                                        },
+                                        onOpenLinux = {
+                                            linuxInitialTab = 0
+                                            currentTab = OmniDestination.LINUX
+                                        },
+                                        onRunCodeInLinux = { code, lang ->
+                                            if (lang in listOf("bash", "sh", "shell", "zsh")) {
+                                                viewModel.runLinuxCommand(code.lines().firstOrNull().orEmpty())
+                                                linuxInitialTab = 0
+                                            } else {
+                                                viewModel.saveCodeToLinuxFile("snippet.$lang", code)
+                                                linuxInitialTab = 1
+                                            }
+                                            currentTab = OmniDestination.LINUX
+                                        },
+                                        onPreviewHtml = { html ->
+                                            viewModel.sendCodeToLinuxPreview(html)
+                                            linuxInitialTab = 2
+                                            currentTab = OmniDestination.LINUX
+                                        },
+                                        onShowMessage = viewModel::emitMessage
+                                    )
+
+                                    OmniDestination.TOOLS -> ExtensionsScreen(
+                                        servers = mcpServers,
+                                        mcpTestStatuses = mcpTestStatus,
+                                        hasMcpToken = { id -> viewModel.hasMcpToken(id) },
+                                        getMcpToken = { id -> viewModel.getMcpToken(id) },
+                                        onToggleMcpEnabled = viewModel::toggleMcpEnabled,
+                                        onDiscoverMcpTools = viewModel::discoverMcpTools,
+                                        onSaveMcpServer = viewModel::saveMcpServer,
+                                        onDeleteMcpServer = viewModel::deleteMcpServer,
+                                        skills = skills,
+                                        onToggleSkillEnabled = viewModel::toggleSkillEnabled,
+                                        onToggleSkillInstalled = viewModel::toggleSkillInstalled,
+                                        onSaveSkill = viewModel::saveSkill,
+                                        onImportSkillMarkdown = viewModel::importSkillMarkdown,
+                                        onDeleteSkill = viewModel::deleteSkill,
+                                        initialSection = toolsInitialSection
+                                    )
+
+                                    OmniDestination.LINUX -> LinuxWorkspaceScreen(
+                                        prefs = prefs,
+                                        logs = linuxLogs,
+                                        files = linuxFiles,
+                                        previewHtml = previewHtml,
+                                        isRunning = isRunningLinux,
+                                        initialTab = linuxInitialTab,
+                                        getRemoteToken = viewModel::getRemoteLinuxToken,
+                                        onSetMode = viewModel::setLinuxMode,
+                                        onRunCommand = viewModel::runLinuxCommand,
+                                        onClearLogs = viewModel::clearLinuxLogs,
+                                        onSaveRemoteConfig = viewModel::saveRemoteLinuxConfig,
+                                        onPreviewFile = viewModel::sendCodeToLinuxPreview,
+                                        onSaveFile = viewModel::saveCodeToLinuxFile,
+                                        onSetDesktopInstalled = viewModel::setDesktopInstalled
+                                    )
+
+                                    OmniDestination.SETTINGS -> SettingsScreen(
+                                        prefs = prefs,
+                                        providers = providers,
+                                        providerTestStatuses = providerTestStatus,
+                                        hasKey = { p -> viewModel.hasKeyForProvider(p) },
+                                        getKey = { id -> viewModel.getProviderApiKeyMasked(id) },
+                                        currentUser = currentUser,
+                                        isSyncing = isSyncing,
+                                        isOnline = isOnline,
+                                        onSaveProvider = viewModel::saveProviderConfig,
+                                        onDeleteProvider = viewModel::deleteCustomProvider,
+                                        onTestProvider = viewModel::testProvider,
+                                        onFetchOllamaModels = viewModel::fetchOllamaModels,
+                                        onSelectLanguage = viewModel::setLanguage,
+                                        onSelectTheme = viewModel::setThemeMode,
+                                        onSyncNow = {
+                                            viewModel.syncNow(strings.syncSuccess, strings.syncFailed)
+                                        },
+                                        onAuthChanged = viewModel::refreshAuthUser,
+                                        onShowMessage = viewModel::emitMessage
+                                    )
+                                }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerChatRow(
+    conv: ConversationEntity,
+    isActive: Boolean,
+    onSelect: () -> Unit,
+    onTogglePin: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent,
+        border = if (isActive) BorderStroke(1.dp, SkyCyan.copy(alpha = 0.4f)) else null,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onSelect)
+            .testTag("drawer_chat_${conv.id}")
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = conv.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (conv.lastPreview.isNotBlank()) {
+                    Text(
+                        text = conv.lastPreview,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            IconButton(onClick = onTogglePin) {
+                Icon(
+                    Icons.Outlined.PushPin,
+                    contentDescription = if (conv.isPinned) strings.unpinChat else strings.pinChat,
+                    tint = if (conv.isPinned) SkyCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    Icons.Outlined.DeleteOutline,
+                    contentDescription = strings.deleteChat,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerShortcutRow(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String? = null
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .let { if (testTag != null) it.testTag(testTag) else it }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = if (selected) SkyCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}

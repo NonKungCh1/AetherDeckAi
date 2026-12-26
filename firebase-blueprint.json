@@ -1,0 +1,89 @@
+{
+  "entities": {
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Synced AI chat conversation metadata scoped to an authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Conversation title (1-200 chars)." },
+        "providerId": { "type": "string", "description": "Provider identifier used in this chat." },
+        "modelId": { "type": "string", "description": "Model identifier used in this chat." },
+        "pinned": { "type": "boolean", "description": "Whether the conversation is pinned." },
+        "messageCount": { "type": "integer", "description": "Number of messages in conversation." },
+        "lastPreview": { "type": "string", "description": "Optional short preview of last message." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "providerId", "modelId", "pinned", "messageCount", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Synced chat message inside a user's conversation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "conversationId": { "type": "string", "description": "Parent conversation ID." },
+        "role": { "type": "string", "enum": ["user", "assistant", "tool", "system"], "description": "Message author role." },
+        "content": { "type": "string", "description": "Message text or markdown body." },
+        "toolName": { "type": "string", "description": "Optional MCP/Linux tool name." },
+        "codeLanguage": { "type": "string", "description": "Optional code block hint." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "conversationId", "role", "content", "createdAt"]
+    },
+    "Skill": {
+      "title": "Skill",
+      "description": "Reusable AI skill instructions synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "name": { "type": "string", "description": "Display name of the skill." },
+        "description": { "type": "string", "description": "Short summary of what the skill does." },
+        "category": { "type": "string", "description": "Skill category label." },
+        "systemInstructions": { "type": "string", "description": "Markdown system prompt injected into chat." },
+        "tags": { "type": "array", "description": "Up to 10 short filter tags." },
+        "installed": { "type": "boolean", "description": "Whether the skill is installed." },
+        "enabled": { "type": "boolean", "description": "Whether the skill is active in chat." },
+        "builtIn": { "type": "boolean", "description": "Whether this skill is a built-in preset." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "description", "category", "systemInstructions", "tags", "installed", "enabled", "builtIn", "createdAt", "updatedAt"]
+    },
+    "McpConfig": {
+      "title": "McpConfig",
+      "description": "Non-secret MCP server configuration metadata. Auth tokens remain exclusively in on-device encrypted storage.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "name": { "type": "string", "description": "Display name of MCP server." },
+        "presetType": { "type": "string", "enum": ["github", "supabase", "vercel", "custom"], "description": "MCP preset category." },
+        "endpointUrl": { "type": "string", "description": "MCP server endpoint URL." },
+        "enabled": { "type": "boolean", "description": "Whether the MCP server is enabled." },
+        "description": { "type": "string", "description": "Optional short description." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "presetType", "endpointUrl", "enabled", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Synced conversations belonging strictly to the authenticated user."
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Synced messages within a conversation belonging to the authenticated user."
+    },
+    "/users/{userId}/skills/{skillId}": {
+      "schema": { "$ref": "#/entities/Skill" },
+      "description": "Synced custom and built-in AI skills for the authenticated user."
+    },
+    "/users/{userId}/mcpConfigs/{serverId}": {
+      "schema": { "$ref": "#/entities/McpConfig" },
+      "description": "Synced non-secret MCP metadata for the authenticated user."
+    }
+  }
+}

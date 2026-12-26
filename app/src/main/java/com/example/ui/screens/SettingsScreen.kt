@@ -1,0 +1,883 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Logout
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import com.example.R
+import com.example.data.local.OmniPrefs
+import com.example.data.local.ProviderConfigEntity
+import com.example.data.sync.onGoogleSignInClicked
+import com.example.data.sync.performSignOut
+import com.example.i18n.AppLanguage
+import com.example.i18n.LocalAppStrings
+import com.example.ui.components.OmniLogoAvatar
+import com.example.ui.components.StatusPill
+import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.RoseError
+import com.example.ui.theme.SkyCyan
+import com.example.ui.theme.TerminalEmerald
+import com.example.ui.theme.ThemeMode
+import com.example.ui.viewmodel.TestStatus
+import com.google.firebase.auth.FirebaseUser
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun SettingsScreen(
+    prefs: OmniPrefs,
+    providers: List<ProviderConfigEntity>,
+    providerTestStatuses: Map<String, TestStatus>,
+    hasKey: (ProviderConfigEntity) -> Boolean,
+    getKey: (String) -> String,
+    currentUser: FirebaseUser?,
+    isSyncing: Boolean,
+    isOnline: Boolean,
+    onSaveProvider: (String?, String, String, String, String, String, Boolean, String?) -> Unit,
+    onDeleteProvider: (String) -> Unit,
+    onTestProvider: (ProviderConfigEntity) -> Unit,
+    onFetchOllamaModels: (ProviderConfigEntity) -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit,
+    onSelectTheme: (ThemeMode) -> Unit,
+    onSyncNow: () -> Unit,
+    onAuthChanged: () -> Unit,
+    onShowMessage: (String) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    var isSigningIn by remember { mutableStateOf(false) }
+    var editingProvider by remember { mutableStateOf<ProviderConfigEntity?>(null) }
+    var showProviderDialog by remember { mutableStateOf(false) }
+
+    val lastSyncLabel = remember(prefs.lastSyncAt, strings) {
+        if (prefs.lastSyncAt == 0L) strings.neverSynced
+        else SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date(prefs.lastSyncAt))
+    }
+
+    val readyProvidersCount = remember(providers) {
+        providers.count { it.providerType == "ollama" || hasKey(it) }
+    }
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 720.dp)
+        ) {
+            // 1. Google Account & Cloud Sync Card
+            item(key = "cloud_sync") {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(
+                        1.dp,
+                        if (currentUser != null) TerminalEmerald.copy(alpha = 0.4f)
+                        else MaterialTheme.colorScheme.outline
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = (if (currentUser != null) TerminalEmerald else SkyCyan).copy(alpha = 0.14f),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (currentUser != null) Icons.Outlined.AccountCircle else Icons.Outlined.CloudSync,
+                                    contentDescription = strings.sectionCloudSync,
+                                    tint = if (currentUser != null) TerminalEmerald else SkyCyan,
+                                    modifier = Modifier.padding(9.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = currentUser?.displayName ?: strings.sectionCloudSync,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = currentUser?.email ?: strings.notSignedIn,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (currentUser == null) {
+                            Button(
+                                onClick = {
+                                    isSigningIn = true
+                                    onGoogleSignInClicked(
+                                        context = context,
+                                        credentialManager = credentialManager,
+                                        scope = scope,
+                                        onAuthSuccess = {
+                                            isSigningIn = false
+                                            onAuthChanged()
+                                            onSyncNow()
+                                        },
+                                        onAuthError = { err ->
+                                            isSigningIn = false
+                                            onShowMessage(err)
+                                        },
+                                        onAuthCancelled = {
+                                            isSigningIn = false
+                                        }
+                                    )
+                                },
+                                enabled = !isSigningIn,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("google_sign_in_button")
+                            ) {
+                                if (isSigningIn) {
+                                    CircularProgressIndicator(
+                                        Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                } else {
+                                    Icon(Icons.Outlined.AccountCircle, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(strings.signInWithGoogle)
+                                }
+                            }
+                        } else {
+                            StatusPill(
+                                text = "${strings.lastSynced}: $lastSyncLabel",
+                                dotColor = TerminalEmerald
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = onSyncNow,
+                                    enabled = !isSyncing && isOnline,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sync_now_button")
+                                ) {
+                                    if (isSyncing) {
+                                        CircularProgressIndicator(
+                                            Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    } else {
+                                        Icon(Icons.Outlined.CloudSync, null, Modifier.size(16.dp))
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (isSyncing) strings.syncing else strings.syncNow,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        performSignOut(credentialManager, scope) {
+                                            onAuthChanged()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.testTag("sign_out_button")
+                                ) {
+                                    Icon(Icons.Outlined.Logout, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(strings.signOut, maxLines = 1)
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = TerminalEmerald,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = strings.syncPrivacyNote,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Language & Theme Segmented Controls Card
+            item(key = "preferences") {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        // Language
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Language,
+                                    contentDescription = strings.languageLabel,
+                                    tint = SkyCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = strings.languageLabel,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                            }
+                            SettingsSegmentBar {
+                                AppLanguage.entries.forEach { lang ->
+                                    SettingsSegmentOption(
+                                        label = lang.displayName,
+                                        selected = prefs.language == lang,
+                                        accent = SkyCyan,
+                                        onClick = { onSelectLanguage(lang) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("lang_chip_${lang.code}")
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+
+                        // Appearance / Theme
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Palette,
+                                    contentDescription = strings.themeLabel,
+                                    tint = TerminalEmerald,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = strings.themeLabel,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                            }
+                            SettingsSegmentBar {
+                                SettingsSegmentOption(
+                                    label = strings.themeDark,
+                                    selected = prefs.themeMode == ThemeMode.DARK,
+                                    accent = TerminalEmerald,
+                                    onClick = { onSelectTheme(ThemeMode.DARK) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("theme_dark")
+                                )
+                                SettingsSegmentOption(
+                                    label = strings.themeLight,
+                                    selected = prefs.themeMode == ThemeMode.LIGHT,
+                                    accent = TerminalEmerald,
+                                    onClick = { onSelectTheme(ThemeMode.LIGHT) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("theme_light")
+                                )
+                                SettingsSegmentOption(
+                                    label = strings.themeSystem,
+                                    selected = prefs.themeMode == ThemeMode.SYSTEM,
+                                    accent = TerminalEmerald,
+                                    onClick = { onSelectTheme(ThemeMode.SYSTEM) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("theme_system")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. AI Providers & API Keys Header Banner
+            item(key = "providers_header") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = SkyCyan.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(11.dp),
+                                color = SkyCyan.copy(alpha = 0.16f),
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Key,
+                                    contentDescription = strings.sectionProviders,
+                                    tint = SkyCyan,
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = strings.sectionProviders,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${strings.keyReadyLabel}: $readyProvidersCount / ${providers.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SkyCyan,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                editingProvider = null
+                                showProviderDialog = true
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("add_provider_button")
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.add)
+                        }
+                    }
+                }
+            }
+
+            // Provider Cards
+            items(providers, key = { it.id }) { provider ->
+                val keyReady = hasKey(provider)
+                val status = providerTestStatuses[provider.id] ?: TestStatus.Idle
+                val isOllama = provider.providerType == "ollama"
+
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isOllama || keyReady) MaterialTheme.colorScheme.outline.copy(alpha = 0.9f)
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("provider_card_${provider.id}")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isOllama) TerminalEmerald.copy(alpha = 0.14f)
+                                else if (keyReady) SkyCyan.copy(alpha = 0.14f)
+                                else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isOllama) Icons.Outlined.Computer else Icons.Outlined.Key,
+                                    contentDescription = provider.name,
+                                    tint = if (isOllama) TerminalEmerald
+                                    else if (keyReady) SkyCyan
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(9.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = provider.name,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = provider.defaultModel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SkyCyan,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = provider.baseUrl,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            StatusPill(
+                                text = when {
+                                    isOllama -> strings.providerReadyOffline
+                                    keyReady -> strings.providerKeySaved
+                                    else -> strings.providerKeyMissing
+                                },
+                                dotColor = when {
+                                    isOllama || keyReady -> TerminalEmerald
+                                    else -> AmberWarning
+                                }
+                            )
+                        }
+
+                        if (status is TestStatus.Success) {
+                            Text(
+                                text = "✓ ${status.message}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TerminalEmerald
+                            )
+                        } else if (status is TestStatus.Error) {
+                            Text(
+                                text = "✗ ${status.message}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RoseError
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (isOllama) onFetchOllamaModels(provider)
+                                    else onTestProvider(provider)
+                                },
+                                enabled = status !is TestStatus.Testing,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                if (status is TestStatus.Testing) {
+                                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Outlined.Refresh, null, Modifier.size(14.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isOllama) strings.fetchOllamaModels else strings.testConnection,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            }
+                            Row {
+                                IconButton(
+                                    onClick = {
+                                        editingProvider = provider
+                                        showProviderDialog = true
+                                    },
+                                    modifier = Modifier.testTag("edit_provider_${provider.id}")
+                                ) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = strings.edit)
+                                }
+                                if (provider.id.startsWith("custom_")) {
+                                    IconButton(onClick = { onDeleteProvider(provider.id) }) {
+                                        Icon(
+                                            Icons.Outlined.DeleteOutline,
+                                            contentDescription = strings.delete,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Security & About OmniAI Card
+            item(key = "about") {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            OmniLogoAvatar(R.drawable.ic_omniai_fg, sizeDp = 46)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = strings.appName,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                                Text(
+                                    text = "${strings.creatorLabel} ${strings.creatorName} • ${strings.versionLabel}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = SkyCyan
+                                )
+                            }
+                        }
+                        Text(
+                            text = strings.aboutDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.Lock,
+                                contentDescription = strings.securitySummaryTitle,
+                                tint = TerminalEmerald,
+                                modifier = Modifier.size(16.dp).padding(top = 2.dp)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = strings.securitySummaryTitle,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                Text(
+                                    text = strings.securitySummaryBody,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(Modifier.height(12.dp)) }
+        }
+    }
+
+    if (showProviderDialog) {
+        ProviderEditorDialog(
+            initial = editingProvider,
+            initialKey = editingProvider?.let { getKey(it.id) }.orEmpty(),
+            onDismiss = { showProviderDialog = false },
+            onSave = { name, type, url, model, modelsCsv, requiresKey, key ->
+                onSaveProvider(editingProvider?.id, name, type, url, model, modelsCsv, requiresKey, key)
+                showProviderDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsSegmentBar(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun SettingsSegmentOption(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) accent.copy(alpha = 0.16f) else Color.Transparent,
+        label = "settings_seg_bg"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+        label = "settings_seg_fg"
+    )
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = bgColor,
+        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.4f)) else null,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProviderEditorDialog(
+    initial: ProviderConfigEntity?,
+    initialKey: String,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, String, String, Boolean, String?) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var type by remember { mutableStateOf(initial?.providerType ?: "openai") }
+    var baseUrl by remember { mutableStateOf(initial?.baseUrl ?: "https://api.openai.com/v1") }
+    var defaultModel by remember { mutableStateOf(initial?.defaultModel ?: "gpt-4o-mini") }
+    var modelsCsv by remember { mutableStateOf(initial?.availableModelsCsv ?: "gpt-4o-mini,gpt-4o") }
+    var apiKey by remember { mutableStateOf(initialKey) }
+    var showKey by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) strings.addCustomProvider else initial.name) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(strings.providerNameLabel) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (initial == null) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf("openai", "ollama", "anthropic", "gemini").forEach { p ->
+                            FilterChip(
+                                selected = type == p,
+                                onClick = {
+                                    type = p
+                                    when (p) {
+                                        "ollama" -> {
+                                            baseUrl = "http://10.0.2.2:11434"
+                                            defaultModel = "llama3.2"
+                                            modelsCsv = "llama3.2,qwen2.5-coder"
+                                        }
+                                        "anthropic" -> {
+                                            baseUrl = "https://api.anthropic.com/v1"
+                                            defaultModel = "claude-3-5-sonnet-latest"
+                                            modelsCsv = "claude-3-5-sonnet-latest,claude-3-5-haiku-latest"
+                                        }
+                                        "gemini" -> {
+                                            baseUrl = "https://generativelanguage.googleapis.com/v1beta"
+                                            defaultModel = "gemini-2.0-flash"
+                                            modelsCsv = "gemini-2.0-flash,gemini-1.5-pro"
+                                        }
+                                        else -> {
+                                            baseUrl = "https://api.openai.com/v1"
+                                            defaultModel = "gpt-4o-mini"
+                                            modelsCsv = "gpt-4o-mini,gpt-4o"
+                                        }
+                                    }
+                                },
+                                label = { Text(p.replaceFirstChar { it.uppercase() }, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it },
+                    label = { Text(strings.baseUrlLabel) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = defaultModel,
+                    onValueChange = { defaultModel = it },
+                    label = { Text(strings.modelIdLabel) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = modelsCsv,
+                    onValueChange = { modelsCsv = it },
+                    label = { Text(strings.modelsCsvLabel) },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (type != "ollama") {
+                    OutlinedTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        label = { Text(strings.apiKeyLabel) },
+                        supportingText = { Text(strings.keyStoredLocally) },
+                        singleLine = true,
+                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showKey = !showKey }) {
+                                Icon(
+                                    if (showKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (showKey) strings.hideKey else strings.showKey
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("provider_api_key_input")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        name.ifBlank { type.replaceFirstChar { it.uppercase() } },
+                        type,
+                        baseUrl,
+                        defaultModel,
+                        modelsCsv,
+                        type != "ollama",
+                        if (type == "ollama") null else apiKey
+                    )
+                },
+                enabled = baseUrl.isNotBlank() && defaultModel.isNotBlank(),
+                modifier = Modifier.testTag("provider_save_button")
+            ) {
+                Text(strings.save)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
+        }
+    )
+}

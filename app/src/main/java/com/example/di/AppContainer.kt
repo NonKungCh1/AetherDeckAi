@@ -1,0 +1,23 @@
+package com.example.di
+
+import android.content.Context
+import com.example.data.local.AppPreferences
+import com.example.data.local.OmniDatabase
+import com.example.data.local.SecureKeyVault
+import com.example.data.remote.AiClient
+import com.example.data.remote.LinuxWorkspaceEngine
+import com.example.data.remote.McpClient
+import com.example.data.remote.NetworkMonitor
+import com.example.data.sync.CloudSyncRepository
+
+class AppContainer(context: Context) {
+    val appContext: Context = context.applicationContext
+    val database: OmniDatabase = OmniDatabase.getInstance(appContext)
+    val keyVault: SecureKeyVault = SecureKeyVault(appContext)
+    val preferences: AppPreferences = AppPreferences(appContext)
+    val networkMonitor: NetworkMonitor = NetworkMonitor(appContext)
+    val aiClient: AiClient = AiClient()
+    val mcpClient: McpClient = McpClient()
+    val linuxEngine: LinuxWorkspaceEngine = LinuxWorkspaceEngine()
+    val cloudSync: CloudSyncRepository = CloudSyncRepository(appContext, database)
+}

@@ -1,0 +1,162 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened helper primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // Validation helpers (Anti-Update-Gap)
+    function isValidConversation(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 64 &&
+        data.modelId is string && data.modelId.size() >= 1 && data.modelId.size() <= 128 &&
+        data.pinned is bool &&
+        data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 10000 &&
+        (!('lastPreview' in data) || data.lastPreview == null || (data.lastPreview is string && data.lastPreview.size() <= 300)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data, userId, conversationId) {
+      return data.userId is string && data.userId == userId &&
+        data.conversationId is string && data.conversationId == conversationId &&
+        data.role is string && data.role in ['user', 'assistant', 'tool', 'system'] &&
+        data.content is string && data.content.size() <= 20000 &&
+        (!('toolName' in data) || data.toolName == null || (data.toolName is string && data.toolName.size() <= 100)) &&
+        (!('codeLanguage' in data) || data.codeLanguage == null || (data.codeLanguage is string && data.codeLanguage.size() <= 40)) &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidSkill(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.description is string && data.description.size() <= 500 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 50 &&
+        data.systemInstructions is string && data.systemInstructions.size() >= 1 && data.systemInstructions.size() <= 8000 &&
+        data.tags is list && data.tags.size() <= 10 &&
+        (data.tags.size() == 0 || data.tags[0] is string) &&
+        data.installed is bool &&
+        data.enabled is bool &&
+        data.builtIn is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMcpConfig(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.presetType is string && data.presetType in ['github', 'supabase', 'vercel', 'custom'] &&
+        data.endpointUrl is string && data.endpointUrl.size() >= 1 && data.endpointUrl.size() <= 500 &&
+        data.enabled is bool &&
+        (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 300)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId} {
+
+      // Conversations
+      match /conversations/{conversationId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(conversationId);
+        allow create: if isOwner(userId) &&
+          isValidId(conversationId) &&
+          incoming().keys().hasAll(['userId', 'title', 'providerId', 'modelId', 'pinned', 'messageCount', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'providerId', 'modelId', 'pinned', 'messageCount', 'lastPreview', 'createdAt', 'updatedAt']) &&
+          isValidConversation(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(conversationId) &&
+          isValidConversation(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'providerId', 'modelId', 'pinned', 'messageCount', 'lastPreview', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(conversationId);
+
+        // Messages subcollection
+        match /messages/{messageId} {
+          allow list: if isOwner(userId);
+          allow get: if isOwner(userId) && isValidId(conversationId) && isValidId(messageId);
+          allow create: if isOwner(userId) &&
+            isValidId(conversationId) &&
+            isValidId(messageId) &&
+            incoming().keys().hasAll(['userId', 'conversationId', 'role', 'content', 'createdAt']) &&
+            incoming().keys().hasOnly(['userId', 'conversationId', 'role', 'content', 'toolName', 'codeLanguage', 'createdAt']) &&
+            isValidChatMessage(incoming(), userId, conversationId);
+          allow update: if isOwner(userId) &&
+            isValidId(conversationId) &&
+            isValidId(messageId) &&
+            isValidChatMessage(incoming(), userId, conversationId) &&
+            incoming().userId == existing().userId &&
+            incoming().conversationId == existing().conversationId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['content', 'toolName', 'codeLanguage']);
+          allow delete: if isOwner(userId) && isValidId(conversationId) && isValidId(messageId);
+        }
+      }
+
+      // Skills
+      match /skills/{skillId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(skillId);
+        allow create: if isOwner(userId) &&
+          isValidId(skillId) &&
+          incoming().keys().hasAll(['userId', 'name', 'description', 'category', 'systemInstructions', 'tags', 'installed', 'enabled', 'builtIn', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'description', 'category', 'systemInstructions', 'tags', 'installed', 'enabled', 'builtIn', 'createdAt', 'updatedAt']) &&
+          isValidSkill(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(skillId) &&
+          isValidSkill(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'category', 'systemInstructions', 'tags', 'installed', 'enabled', 'builtIn', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(skillId);
+      }
+
+      // Non-secret MCP configs
+      match /mcpConfigs/{serverId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(serverId);
+        allow create: if isOwner(userId) &&
+          isValidId(serverId) &&
+          incoming().keys().hasAll(['userId', 'name', 'presetType', 'endpointUrl', 'enabled', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'presetType', 'endpointUrl', 'enabled', 'description', 'createdAt', 'updatedAt']) &&
+          isValidMcpConfig(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(serverId) &&
+          isValidMcpConfig(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'presetType', 'endpointUrl', 'enabled', 'description', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(serverId);
+      }
+    }
+  }
+}

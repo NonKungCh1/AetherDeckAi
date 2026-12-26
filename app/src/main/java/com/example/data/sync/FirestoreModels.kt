@@ -1,0 +1,66 @@
+package com.example.data.sync
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+@Keep
+@IgnoreExtraProperties
+data class SyncedConversation(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val providerId: String = "",
+    val modelId: String = "",
+    val pinned: Boolean = false,
+    val messageCount: Long = 0L,
+    val lastPreview: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SyncedMessage(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val conversationId: String = "",
+    val role: String = "user",
+    val content: String = "",
+    val toolName: String? = null,
+    val codeLanguage: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SyncedSkill(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val description: String = "",
+    val category: String = "Engineering",
+    val systemInstructions: String = "",
+    val tags: List<String> = emptyList(),
+    val installed: Boolean = true,
+    val enabled: Boolean = false,
+    val builtIn: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SyncedMcpConfig(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val presetType: String = "custom",
+    val endpointUrl: String = "",
+    val enabled: Boolean = false,
+    val description: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)

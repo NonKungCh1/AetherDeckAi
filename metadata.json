@@ -1,0 +1,6 @@
+{
+  "name": "AetherDeckAi",
+  "description": "Multi-provider BYOK AI chat studio with offline Ollama, MCP integrations, installable skills, Linux workspace, Thai & English UI, and Google cloud sync by NonKungCh.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
