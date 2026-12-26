@@ -1,5 +1,7 @@
 package com.example.ui.viewmodel
 
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.ConversationEntity
@@ -82,8 +84,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _draftMessage = MutableStateFlow("")
-    val draftMessage: StateFlow<String> = _draftMessage.asStateFlow()
+    val draftTextState = TextFieldState()
 
     private val _isStreaming = MutableStateFlow(false)
     val isStreaming: StateFlow<Boolean> = _isStreaming.asStateFlow()
@@ -120,10 +121,6 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
 
     fun emitMessage(message: String) {
         _events.tryEmit(message)
-    }
-
-    fun updateDraftMessage(value: String) {
-        _draftMessage.value = value
     }
 
     // --- Conversations & Chat ---
@@ -182,7 +179,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         }
 
         // Clear draft only after validation passes and sending is committed
-        _draftMessage.value = ""
+        draftTextState.clearText()
 
         val modelId = currentPrefs.selectedModelId.ifBlank { provider.defaultModel }
         streamJob?.cancel()

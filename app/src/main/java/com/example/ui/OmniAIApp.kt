@@ -111,7 +111,6 @@ fun OmniAIApp(viewModel: OmniViewModel) {
     val linuxLogs by viewModel.linuxLogs.collectAsStateWithLifecycle()
     val linuxFiles by viewModel.linuxFiles.collectAsStateWithLifecycle()
     val previewHtml by viewModel.previewHtml.collectAsStateWithLifecycle()
-    val draftMessage by viewModel.draftMessage.collectAsStateWithLifecycle()
     val isStreaming by viewModel.isStreaming.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val isRunningLinux by viewModel.isRunningLinux.collectAsStateWithLifecycle()
@@ -438,8 +437,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         currentUser = currentUser,
                                         isStreaming = isStreaming,
                                         hasActiveKey = hasActiveKey,
-                                        draftInput = draftMessage,
-                                        onDraftChange = viewModel::updateDraftMessage,
+                                        draftState = viewModel.draftTextState,
                                         onOpenDrawer = { scope.launch { drawerState.open() } },
                                         onSendMessage = { prompt ->
                                             viewModel.sendMessage(prompt, strings.missingKeyTitle)

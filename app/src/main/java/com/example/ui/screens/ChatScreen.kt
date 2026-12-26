@@ -17,12 +17,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddBox
@@ -51,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,8 +99,7 @@ fun ChatScreen(
     currentUser: FirebaseUser?,
     isStreaming: Boolean,
     hasActiveKey: Boolean,
-    draftInput: String,
-    onDraftChange: (String) -> Unit,
+    draftState: TextFieldState,
     onOpenDrawer: () -> Unit,
     onSendMessage: (String) -> Boolean,
     onStopStreaming: () -> Unit,
@@ -490,31 +494,35 @@ fun ChatScreen(
                             .padding(start = 18.dp, end = 10.dp, top = 14.dp, bottom = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Box(
+                        BasicTextField(
+                            state = draftState,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = primaryText),
+                            cursorBrush = SolidColor(SkyCyan),
+                            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 5),
+                            decorator = { innerTextField ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(end = 8.dp)
+                                        .heightIn(min = 24.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (draftState.text.isEmpty()) {
+                                        Text(
+                                            text = if (!isOnline && !isLocalProvider) strings.offlineChatHint else strings.describeTaskHint,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = mutedText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(end = 8.dp)
-                        ) {
-                            if (draftInput.isEmpty()) {
-                                Text(
-                                    text = if (!isOnline && !isLocalProvider) strings.offlineChatHint else strings.describeTaskHint,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = mutedText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            BasicTextField(
-                                value = draftInput,
-                                onValueChange = onDraftChange,
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = primaryText),
-                                cursorBrush = SolidColor(SkyCyan),
-                                maxLines = 5,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("chat_message_input")
-                            )
-                        }
+                                .testTag("chat_message_input")
+                        )
 
                         // Bottom Composer Toolbar: +  [✦ Model]  🛡       (↑)
                         Row(
@@ -547,7 +555,7 @@ fun ChatScreen(
                                             text = { Text(strings.promptSuggest1, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) },
                                             onClick = {
-                                                onDraftChange(strings.promptSuggest1)
+                                                draftState.setTextAndPlaceCursorAtEnd(strings.promptSuggest1)
                                                 showPlusMenu = false
                                             }
                                         )
@@ -555,7 +563,7 @@ fun ChatScreen(
                                             text = { Text(strings.promptSuggest2, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) },
                                             onClick = {
-                                                onDraftChange(strings.promptSuggest2)
+                                                draftState.setTextAndPlaceCursorAtEnd(strings.promptSuggest2)
                                                 showPlusMenu = false
                                             }
                                         )
@@ -563,7 +571,7 @@ fun ChatScreen(
                                             text = { Text(strings.promptSuggest3, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             leadingIcon = { Icon(Icons.Outlined.Terminal, null) },
                                             onClick = {
-                                                onDraftChange(strings.promptSuggest3)
+                                                draftState.setTextAndPlaceCursorAtEnd(strings.promptSuggest3)
                                                 showPlusMenu = false
                                             }
                                         )
@@ -661,7 +669,9 @@ fun ChatScreen(
                             }
 
                             // Circular Up-Arrow Send Button (↑)
-                            val canSend = draftInput.isNotBlank()
+                            val canSend by remember(draftState) {
+                                derivedStateOf { draftState.text.isNotBlank() }
+                            }
                             Surface(
                                 shape = CircleShape,
                                 color = when {
@@ -678,7 +688,7 @@ fun ChatScreen(
                                         if (isStreaming) {
                                             onStopStreaming()
                                         } else {
-                                            onSendMessage(draftInput)
+                                            onSendMessage(draftState.text.toString())
                                         }
                                     }
                                     .testTag(if (isStreaming) "chat_stop_button" else "chat_send_button")
