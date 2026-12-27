@@ -64,3 +64,45 @@ data class SyncedMcpConfig(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class SyncedAppSettings(
+    @DocumentId val id: String = "app",
+    val userId: String = "",
+    val language: String = "th",
+    val themeMode: String = "DARK",
+    val selectedProviderId: String = "openai",
+    val selectedModelId: String = "gpt-4o-mini",
+    val linuxMode: String = "local",
+    val remoteLinuxUrl: String = "",
+    val modelGroupsJson: String = "",
+    val desktopInstalled: Boolean = false,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SyncedProviderConfig(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val providerType: String = "openai",
+    val baseUrl: String = "",
+    val defaultModel: String = "",
+    val availableModelsCsv: String = "",
+    val isEnabled: Boolean = true,
+    val requiresApiKey: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SyncedVaultEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val cipherText: String = "",
+    val iv: String = "",
+    val version: Long = 1L,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)

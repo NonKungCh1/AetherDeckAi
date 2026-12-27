@@ -84,6 +84,7 @@ import com.example.ui.components.OmniLogoAvatar
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.ExtensionsScreen
 import com.example.ui.screens.LinuxWorkspaceScreen
+import com.example.ui.screens.PermissionOnboardingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.SkyCyan
 import com.example.ui.theme.TerminalEmerald
@@ -125,6 +126,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
     val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
     val authorizedFolderFiles by viewModel.authorizedFolderFiles.collectAsStateWithLifecycle()
     val isImportingSkill by viewModel.isImportingSkill.collectAsStateWithLifecycle()
+    val prefsLoaded by viewModel.prefsLoaded.collectAsStateWithLifecycle()
 
     val strings = remember(prefs.language) { stringsFor(prefs.language) }
     var currentTabRoute by rememberSaveable { mutableStateOf(OmniDestination.CHAT.route) }
@@ -198,6 +200,24 @@ fun OmniAIApp(viewModel: OmniViewModel) {
         LocalAppStrings provides strings,
         LocalAppLanguage provides prefs.language
     ) {
+        if (prefsLoaded && !prefs.permissionOnboardingDone) {
+            PermissionOnboardingScreen(
+                authorizedFolderName = prefs.authorizedFolderName,
+                onGrantFolderAccess = { uri ->
+                    viewModel.setAuthorizedFolder(uri, strings.folderGrantedMsg)
+                },
+                onImageTested = { uri ->
+                    viewModel.addAttachmentUri(
+                        uri = uri,
+                        fromAuthorizedFolder = false,
+                        addedPrefix = strings.attachmentAdded,
+                        failedPrefix = strings.attachmentFailed
+                    )
+                },
+                onComplete = { viewModel.completePermissionOnboarding() }
+            )
+            return@CompositionLocalProvider
+        }
         ModalNavigationDrawer(
             drawerState = drawerState,
             drawerContent = {

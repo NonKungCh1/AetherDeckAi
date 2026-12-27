@@ -70,29 +70,39 @@ class SecureKeyVault(context: Context) {
         }
     }
 
-    private fun loadConfiguredKeys(): Set<String> = prefs.all.keys.toSet()
+    private fun loadConfiguredKeys(): Set<String> = runCatching {
+        prefs.all.keys.toSet()
+    }.getOrDefault(emptySet())
 
     fun setSecret(slot: String, value: String) {
         val trimmed = value.trim().trim('"', '\'')
-        if (trimmed.isEmpty()) {
-            prefs.edit().remove(slot).apply()
-        } else {
-            prefs.edit().putString(slot, encrypt(trimmed)).apply()
+        runCatching {
+            if (trimmed.isEmpty()) {
+                prefs.edit().remove(slot).apply()
+            } else {
+                prefs.edit().putString(slot, encrypt(trimmed)).apply()
+            }
         }
         _configuredKeys.value = loadConfiguredKeys()
     }
 
     fun getSecret(slot: String): String? {
-        val encoded = prefs.getString(slot, null) ?: return null
+        val encoded = runCatching { prefs.getString(slot, null) }.getOrNull() ?: return null
         return decrypt(encoded)
     }
 
     fun hasSecret(slot: String): Boolean = !getSecret(slot).isNullOrBlank()
 
     fun removeSecret(slot: String) {
-        prefs.edit().remove(slot).apply()
+        runCatching { prefs.edit().remove(slot).apply() }
         _configuredKeys.value = loadConfiguredKeys()
     }
+
+    fun allSecrets(): Map<String, String> = runCatching {
+        prefs.all.keys.mapNotNull { slot ->
+            getSecret(slot)?.takeIf { it.isNotBlank() }?.let { slot to it }
+        }.toMap()
+    }.getOrDefault(emptyMap())
 
     companion object {
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"

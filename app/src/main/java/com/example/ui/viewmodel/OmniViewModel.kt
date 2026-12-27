@@ -112,8 +112,26 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
     private val _mcpTestStatus = MutableStateFlow<Map<String, TestStatus>>(emptyMap())
     val mcpTestStatus: StateFlow<Map<String, TestStatus>> = _mcpTestStatus.asStateFlow()
 
-    private val _currentUser = MutableStateFlow<FirebaseUser?>(Firebase.auth.currentUser)
+    private val _currentUser = MutableStateFlow<FirebaseUser?>(
+        runCatching { Firebase.auth.currentUser }.getOrNull()
+    )
     val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
+
+    private val _prefsLoaded = MutableStateFlow(false)
+    val prefsLoaded: StateFlow<Boolean> = _prefsLoaded.asStateFlow()
+
+    @Volatile
+    private var isAppInForeground: Boolean = true
+
+    fun setAppInForeground(inForeground: Boolean) {
+        isAppInForeground = inForeground
+    }
+
+    fun completePermissionOnboarding() {
+        viewModelScope.launch {
+            runCatching { container.preferences.setPermissionOnboardingDone(true) }
+        }
+    }
 
     private val _pendingAttachments = MutableStateFlow<List<ChatAttachment>>(emptyList())
     val pendingAttachments: StateFlow<List<ChatAttachment>> = _pendingAttachments.asStateFlow()
@@ -138,32 +156,59 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private var streamJob: Job? = null
+    private var autoSyncJob: Job? = null
+
+    private fun scheduleAutoSync() {
+        if (_currentUser.value == null || !isOnline.value) return
+        autoSyncJob?.cancel()
+        autoSyncJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(2_500L)
+            if (_currentUser.value != null && isOnline.value && !_isSyncing.value) {
+                runCatching {
+                    val res = container.cloudSync.syncAll()
+                    if (res.isSuccess) {
+                        container.preferences.setLastSyncAt(System.currentTimeMillis())
+                    }
+                }
+            }
+        }
+    }
 
     init {
         viewModelScope.launch {
-            container.database.ensureSeeded()
-            val p = container.preferences.prefsFlow.first()
-            val deprecatedGemini = setOf("gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash")
-            if (p.selectedProviderId == "gemini" && p.selectedModelId in deprecatedGemini) {
-                container.preferences.setSelectedModel("gemini", "gemini-flash-latest")
-            }
-            val allProviders = container.database.providerDao().getAllOnce()
-            val current = allProviders.firstOrNull { it.id == p.selectedProviderId }
-            if (current != null && !hasKeyForProvider(current)) {
-                val configured = allProviders.firstOrNull { it.requiresApiKey && hasKeyForProvider(it) }
-                if (configured != null) {
-                    container.preferences.setSelectedModel(configured.id, configured.defaultModel)
+            runCatching {
+                container.database.ensureSeeded()
+                val p = container.preferences.prefsFlow.first()
+                _prefsLoaded.value = true
+                val deprecatedGemini = setOf("gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash")
+                if (p.selectedProviderId == "gemini" && p.selectedModelId in deprecatedGemini) {
+                    container.preferences.setSelectedModel("gemini", "gemini-flash-latest")
                 }
-            }
-            if (p.authorizedFolderUri.isNotBlank()) {
-                _authorizedFolderFiles.value = container.attachmentManager
-                    .listAuthorizedFolderFiles(p.authorizedFolderUri)
+                val allProviders = container.database.providerDao().getAllOnce()
+                val current = allProviders.firstOrNull { it.id == p.selectedProviderId }
+                if (current != null && !hasKeyForProvider(current)) {
+                    val configured = allProviders.firstOrNull { it.requiresApiKey && hasKeyForProvider(it) }
+                    if (configured != null) {
+                        container.preferences.setSelectedModel(configured.id, configured.defaultModel)
+                    }
+                }
+                if (p.authorizedFolderUri.isNotBlank()) {
+                    _authorizedFolderFiles.value = container.attachmentManager
+                        .listAuthorizedFolderFiles(p.authorizedFolderUri)
+                }
+            }.onFailure {
+                _prefsLoaded.value = true
             }
         }
     }
 
     fun refreshAuthUser() {
-        _currentUser.value = Firebase.auth.currentUser
+        val prevUid = _currentUser.value?.uid
+        val nextUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+        _currentUser.value = nextUser
+        if (nextUser != null && nextUser.uid != prevUid) {
+            scheduleAutoSync()
+        }
     }
 
     fun emitMessage(message: String) {
@@ -285,6 +330,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             }
             container.preferences.setModelGroups(next)
             container.preferences.setSelectedModel(ModelGroup.GROUP_PROVIDER_ID, groupId)
+            scheduleAutoSync()
         }
     }
 
@@ -298,6 +344,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     container.preferences.setSelectedModel(fallback.id, fallback.defaultModel)
                 }
             }
+            scheduleAutoSync()
         }
     }
 
@@ -457,6 +504,13 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                         updatedAt = System.currentTimeMillis()
                     )
                 )
+                if (!isAppInForeground) {
+                    container.notificationHelper.notifyAiReplyFinished(
+                        title = "${provider.name} • $effectiveModel",
+                        preview = finalContent
+                    )
+                }
+                scheduleAutoSync()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -651,6 +705,13 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                         updatedAt = System.currentTimeMillis()
                     )
                 )
+                if (!isAppInForeground) {
+                    container.notificationHelper.notifyAiReplyFinished(
+                        title = group.name,
+                        preview = finalContent
+                    )
+                }
+                scheduleAutoSync()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -702,6 +763,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
     fun selectModel(providerId: String, modelId: String) {
         viewModelScope.launch {
             container.preferences.setSelectedModel(providerId, modelId)
+            scheduleAutoSync()
         }
     }
 
@@ -744,6 +806,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 container.preferences.setSelectedModel(cleanId, defaultModel.trim())
             }
             _events.tryEmit("Saved ${name.trim()}")
+            scheduleAutoSync()
             if (hasNewKey) {
                 testProvider(updatedProvider)
             }
@@ -881,6 +944,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     container.keyVault.setSecret(slot, authToken)
                 }
             }
+            scheduleAutoSync()
         }
     }
 
@@ -895,6 +959,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             container.database.mcpDao().upsert(
                 server.copy(isEnabled = !server.isEnabled, updatedAt = System.currentTimeMillis())
             )
+            scheduleAutoSync()
         }
     }
 
@@ -922,6 +987,12 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     )
                     _mcpTestStatus.value = _mcpTestStatus.value +
                         (server.id to TestStatus.Success("${res.tools.size} tools"))
+                    if (server.status != "connected") {
+                        container.notificationHelper.notifyMcpStatusChanged(
+                            serverName = server.name,
+                            statusText = "Connected (${res.tools.size} tools)"
+                        )
+                    }
                 }
                 is McpDiscoverResult.AuthRequired -> {
                     container.database.mcpDao().upsert(
@@ -933,6 +1004,12 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     )
                     _mcpTestStatus.value = _mcpTestStatus.value +
                         (server.id to TestStatus.AuthRequired(res.authUrl, res.message))
+                    if (server.status != "auth_required") {
+                        container.notificationHelper.notifyMcpStatusChanged(
+                            serverName = server.name,
+                            statusText = "Web authorization required"
+                        )
+                    }
                     if (McpClient.isSafeWebUrl(res.authUrl)) {
                         _openUrlEvents.tryEmit(res.authUrl)
                     }
@@ -947,6 +1024,12 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     )
                     _mcpTestStatus.value = _mcpTestStatus.value +
                         (server.id to TestStatus.Error(res.message))
+                    if (server.status != "error") {
+                        container.notificationHelper.notifyMcpStatusChanged(
+                            serverName = server.name,
+                            statusText = res.message.take(120)
+                        )
+                    }
                 }
             }
         }
@@ -980,6 +1063,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     updatedAt = now
                 )
             )
+            scheduleAutoSync()
         }
     }
 
@@ -1037,11 +1121,21 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 res.fold(
                     onSuccess = { drafts ->
                         persistImportedDrafts(drafts)
-                        _events.tryEmit("$successPrefix: ${drafts.size}")
+                        val msg = "$successPrefix: ${drafts.size}"
+                        _events.tryEmit(msg)
+                        container.notificationHelper.notifySkillImport(
+                            title = "AetherDeckAi",
+                            body = msg
+                        )
                         onComplete(true)
                     },
                     onFailure = { e ->
-                        _events.tryEmit("$failedPrefix: ${e.localizedMessage ?: "error"}")
+                        val msg = "$failedPrefix: ${e.localizedMessage ?: "error"}"
+                        _events.tryEmit(msg)
+                        container.notificationHelper.notifySkillImport(
+                            title = "AetherDeckAi",
+                            body = msg
+                        )
                         onComplete(false)
                     }
                 )
@@ -1064,11 +1158,21 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 res.fold(
                     onSuccess = { drafts ->
                         persistImportedDrafts(drafts)
-                        _events.tryEmit("$successPrefix: ${drafts.size}")
+                        val msg = "$successPrefix: ${drafts.size}"
+                        _events.tryEmit(msg)
+                        container.notificationHelper.notifySkillImport(
+                            title = "AetherDeckAi",
+                            body = msg
+                        )
                         onComplete(true)
                     },
                     onFailure = { e ->
-                        _events.tryEmit("$failedPrefix: ${e.localizedMessage ?: "error"}")
+                        val msg = "$failedPrefix: ${e.localizedMessage ?: "error"}"
+                        _events.tryEmit(msg)
+                        container.notificationHelper.notifySkillImport(
+                            title = "AetherDeckAi",
+                            body = msg
+                        )
                         onComplete(false)
                     }
                 )
@@ -1087,6 +1191,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     updatedAt = System.currentTimeMillis()
                 )
             )
+            scheduleAutoSync()
         }
     }
 
@@ -1100,6 +1205,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     updatedAt = System.currentTimeMillis()
                 )
             )
+            scheduleAutoSync()
         }
     }
 
@@ -1111,7 +1217,10 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
 
     // --- Linux Workspace ---
     fun setLinuxMode(mode: String) {
-        viewModelScope.launch { container.preferences.setLinuxMode(mode) }
+        viewModelScope.launch {
+            container.preferences.setLinuxMode(mode)
+            scheduleAutoSync()
+        }
     }
 
     fun saveRemoteLinuxConfig(url: String, token: String?) {
@@ -1120,6 +1229,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             if (token != null) {
                 container.keyVault.setSecret(SecureKeyVault.REMOTE_LINUX_TOKEN, token)
             }
+            scheduleAutoSync()
         }
     }
 
@@ -1176,11 +1286,17 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun setLanguage(language: AppLanguage) {
-        viewModelScope.launch { container.preferences.setLanguage(language) }
+        viewModelScope.launch {
+            container.preferences.setLanguage(language)
+            scheduleAutoSync()
+        }
     }
 
     fun setThemeMode(mode: ThemeMode) {
-        viewModelScope.launch { container.preferences.setThemeMode(mode) }
+        viewModelScope.launch {
+            container.preferences.setThemeMode(mode)
+            scheduleAutoSync()
+        }
     }
 
     fun syncNow(successMsg: String, failedPrefix: String) {

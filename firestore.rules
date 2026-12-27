@@ -81,6 +81,39 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidSettings(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.language is string && data.language in ['th', 'en'] &&
+        data.themeMode is string && data.themeMode in ['DARK', 'LIGHT', 'SYSTEM'] &&
+        data.selectedProviderId is string && data.selectedProviderId.size() <= 64 &&
+        data.selectedModelId is string && data.selectedModelId.size() <= 160 &&
+        data.linuxMode is string && data.linuxMode in ['local', 'remote'] &&
+        data.remoteLinuxUrl is string && data.remoteLinuxUrl.size() <= 500 &&
+        data.modelGroupsJson is string && data.modelGroupsJson.size() <= 20000 &&
+        data.desktopInstalled is bool &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProviderConfig(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.providerType is string && data.providerType.size() >= 1 && data.providerType.size() <= 40 &&
+        data.baseUrl is string && data.baseUrl.size() <= 500 &&
+        data.defaultModel is string && data.defaultModel.size() <= 160 &&
+        data.availableModelsCsv is string && data.availableModelsCsv.size() <= 8000 &&
+        data.isEnabled is bool &&
+        data.requiresApiKey is bool &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEncryptedVaultEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.cipherText is string && data.cipherText.size() >= 1 && data.cipherText.size() <= 8000 &&
+        data.iv is string && data.iv.size() >= 1 && data.iv.size() <= 128 &&
+        data.version is int && data.version == 1 &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     match /users/{userId} {
 
       // Conversations
@@ -156,6 +189,57 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'presetType', 'endpointUrl', 'enabled', 'description', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(serverId);
+      }
+
+      // Account app preferences & model groups
+      match /settings/{settingId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(settingId);
+        allow create: if isOwner(userId) &&
+          isValidId(settingId) &&
+          incoming().keys().hasAll(['userId', 'language', 'themeMode', 'selectedProviderId', 'selectedModelId', 'linuxMode', 'remoteLinuxUrl', 'modelGroupsJson', 'desktopInstalled', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'language', 'themeMode', 'selectedProviderId', 'selectedModelId', 'linuxMode', 'remoteLinuxUrl', 'modelGroupsJson', 'desktopInstalled', 'updatedAt']) &&
+          isValidSettings(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(settingId) &&
+          isValidSettings(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['language', 'themeMode', 'selectedProviderId', 'selectedModelId', 'linuxMode', 'remoteLinuxUrl', 'modelGroupsJson', 'desktopInstalled', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(settingId);
+      }
+
+      // AI Provider configs (non-secret metadata)
+      match /providers/{providerId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(providerId);
+        allow create: if isOwner(userId) &&
+          isValidId(providerId) &&
+          incoming().keys().hasAll(['userId', 'name', 'providerType', 'baseUrl', 'defaultModel', 'availableModelsCsv', 'isEnabled', 'requiresApiKey', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'providerType', 'baseUrl', 'defaultModel', 'availableModelsCsv', 'isEnabled', 'requiresApiKey', 'updatedAt']) &&
+          isValidProviderConfig(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(providerId) &&
+          isValidProviderConfig(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'providerType', 'baseUrl', 'defaultModel', 'availableModelsCsv', 'isEnabled', 'requiresApiKey', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(providerId);
+      }
+
+      // Client-side AES-256-GCM encrypted API keys & tokens (strictly owner-only)
+      match /encryptedVault/{slotId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(slotId);
+        allow create: if isOwner(userId) &&
+          isValidId(slotId) &&
+          incoming().keys().hasAll(['userId', 'cipherText', 'iv', 'version', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'cipherText', 'iv', 'version', 'updatedAt']) &&
+          isValidEncryptedVaultEntry(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(slotId) &&
+          isValidEncryptedVaultEntry(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['cipherText', 'iv', 'version', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(slotId);
       }
     }
   }

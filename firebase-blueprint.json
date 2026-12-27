@@ -66,6 +66,54 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "name", "presetType", "endpointUrl", "enabled", "createdAt", "updatedAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Synced user preferences including language, theme, selected model, Linux mode, and AI model groups.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "language": { "type": "string", "enum": ["th", "en"] },
+        "themeMode": { "type": "string", "enum": ["DARK", "LIGHT", "SYSTEM"] },
+        "selectedProviderId": { "type": "string" },
+        "selectedModelId": { "type": "string" },
+        "linuxMode": { "type": "string", "enum": ["local", "remote"] },
+        "remoteLinuxUrl": { "type": "string" },
+        "modelGroupsJson": { "type": "string" },
+        "desktopInstalled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "language", "themeMode", "selectedProviderId", "selectedModelId", "linuxMode", "remoteLinuxUrl", "modelGroupsJson", "desktopInstalled", "updatedAt"]
+    },
+    "ProviderConfig": {
+      "title": "ProviderConfig",
+      "description": "Non-secret AI provider configuration metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "name": { "type": "string" },
+        "providerType": { "type": "string" },
+        "baseUrl": { "type": "string" },
+        "defaultModel": { "type": "string" },
+        "availableModelsCsv": { "type": "string" },
+        "isEnabled": { "type": "boolean" },
+        "requiresApiKey": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "providerType", "baseUrl", "defaultModel", "availableModelsCsv", "isEnabled", "requiresApiKey", "updatedAt"]
+    },
+    "EncryptedVaultEntry": {
+      "title": "EncryptedVaultEntry",
+      "description": "Client-side AES-256-GCM encrypted API key or token scoped strictly to the owning account.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "cipherText": { "type": "string" },
+        "iv": { "type": "string" },
+        "version": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "cipherText", "iv", "version", "updatedAt"]
     }
   },
   "firestore": {
@@ -84,6 +132,18 @@
     "/users/{userId}/mcpConfigs/{serverId}": {
       "schema": { "$ref": "#/entities/McpConfig" },
       "description": "Synced non-secret MCP metadata for the authenticated user."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Synced user preferences and AI model groups."
+    },
+    "/users/{userId}/providers/{providerId}": {
+      "schema": { "$ref": "#/entities/ProviderConfig" },
+      "description": "Synced AI provider configurations."
+    },
+    "/users/{userId}/encryptedVault/{slotId}": {
+      "schema": { "$ref": "#/entities/EncryptedVaultEntry" },
+      "description": "Client-side AES-256-GCM encrypted API keys and tokens."
     }
   }
 }

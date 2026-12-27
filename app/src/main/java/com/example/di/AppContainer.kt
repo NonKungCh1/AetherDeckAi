@@ -1,6 +1,7 @@
 package com.example.di
 
 import android.content.Context
+import com.example.data.local.AppNotificationHelper
 import com.example.data.local.AppPreferences
 import com.example.data.local.AttachmentManager
 import com.example.data.local.OmniDatabase
@@ -18,10 +19,11 @@ class AppContainer(context: Context) {
     val keyVault: SecureKeyVault = SecureKeyVault(appContext)
     val preferences: AppPreferences = AppPreferences(appContext)
     val networkMonitor: NetworkMonitor = NetworkMonitor(appContext)
+    val notificationHelper: AppNotificationHelper = AppNotificationHelper(appContext)
     val aiClient: AiClient = AiClient()
     val mcpClient: McpClient = McpClient()
     val linuxEngine: LinuxWorkspaceEngine = LinuxWorkspaceEngine()
     val attachmentManager: AttachmentManager = AttachmentManager(appContext)
     val skillImporter: SkillImporter = SkillImporter(appContext)
-    val cloudSync: CloudSyncRepository = CloudSyncRepository(appContext, database)
+    val cloudSync: CloudSyncRepository = CloudSyncRepository(appContext, database, preferences, keyVault)
 }

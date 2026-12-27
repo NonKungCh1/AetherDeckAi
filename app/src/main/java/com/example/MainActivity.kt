@@ -24,6 +24,21 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 
 class MainActivity : ComponentActivity() {
+    @Volatile
+    private var isInForeground: Boolean = false
+
+    override fun onStart() {
+        super.onStart()
+        isInForeground = true
+        sharedViewModel?.setAppInForeground(true)
+    }
+
+    override fun onStop() {
+        isInForeground = false
+        sharedViewModel?.setAppInForeground(false)
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -38,17 +53,27 @@ class MainActivity : ComponentActivity() {
                     initializer { OmniViewModel(appContainer) }
                 }
             )
+            sharedViewModel = omniViewModel
+            omniViewModel.setAppInForeground(isInForeground)
+
             val prefs by omniViewModel.prefs.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
-            val credentialManager = remember { CredentialManager.create(this@MainActivity) }
+            val credentialManager = remember {
+                runCatching { CredentialManager.create(this@MainActivity) }.getOrNull()
+            }
 
             DisposableEffect(Unit) {
+                val auth = runCatching { Firebase.auth }.getOrNull()
                 val listener = FirebaseAuth.AuthStateListener {
                     omniViewModel.refreshAuthUser()
                 }
-                Firebase.auth.addAuthStateListener(listener)
+                if (auth != null) {
+                    runCatching { auth.addAuthStateListener(listener) }
+                }
                 onDispose {
-                    Firebase.auth.removeAuthStateListener(listener)
+                    if (auth != null) {
+                        runCatching { auth.removeAuthStateListener(listener) }
+                    }
                 }
             }
 
@@ -70,5 +95,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         @Volatile
         private var sharedContainer: AppContainer? = null
+
+        @Volatile
+        private var sharedViewModel: OmniViewModel? = null
     }
 }

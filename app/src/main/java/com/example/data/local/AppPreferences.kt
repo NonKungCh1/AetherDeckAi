@@ -5,15 +5,18 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.i18n.AppLanguage
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 
 private val Context.omniDataStore: DataStore<Preferences> by preferencesDataStore(name = "omniai_prefs")
 
@@ -97,13 +100,18 @@ data class OmniPrefs(
     val desktopInstalled: Boolean = false,
     val authorizedFolderUri: String = "",
     val authorizedFolderName: String = "",
-    val modelGroups: List<ModelGroup> = emptyList()
+    val modelGroups: List<ModelGroup> = emptyList(),
+    val permissionOnboardingDone: Boolean = false
 )
 
 class AppPreferences(private val context: Context) {
     private val dataStore = context.applicationContext.omniDataStore
 
-    val prefsFlow: Flow<OmniPrefs> = dataStore.data.map { p ->
+    val prefsFlow: Flow<OmniPrefs> = dataStore.data
+        .catch { e ->
+            if (e is IOException) emit(emptyPreferences()) else throw e
+        }
+        .map { p ->
         val langCode = p[KEY_LANGUAGE] ?: AppLanguage.TH.code
         val themeStr = p[KEY_THEME] ?: ThemeMode.DARK.name
         OmniPrefs(
@@ -117,7 +125,8 @@ class AppPreferences(private val context: Context) {
             desktopInstalled = p[KEY_DESKTOP_INSTALLED] ?: false,
             authorizedFolderUri = p[KEY_AUTH_FOLDER_URI] ?: "",
             authorizedFolderName = p[KEY_AUTH_FOLDER_NAME] ?: "",
-            modelGroups = ModelGroup.decodeList(p[KEY_MODEL_GROUPS].orEmpty())
+            modelGroups = ModelGroup.decodeList(p[KEY_MODEL_GROUPS].orEmpty()),
+            permissionOnboardingDone = p[KEY_PERM_ONBOARDING_DONE] ?: false
         )
     }
 
@@ -165,6 +174,34 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setPermissionOnboardingDone(done: Boolean) {
+        dataStore.edit {
+            it[KEY_PERM_ONBOARDING_DONE] = done
+        }
+    }
+
+    suspend fun applySyncedSettings(
+        languageCode: String,
+        themeModeName: String,
+        selectedProviderId: String,
+        selectedModelId: String,
+        linuxMode: String,
+        remoteLinuxUrl: String,
+        modelGroupsJson: String,
+        desktopInstalled: Boolean
+    ) {
+        dataStore.edit { p ->
+            p[KEY_LANGUAGE] = if (languageCode == AppLanguage.EN.code) AppLanguage.EN.code else AppLanguage.TH.code
+            p[KEY_THEME] = ThemeMode.entries.firstOrNull { it.name == themeModeName }?.name ?: ThemeMode.DARK.name
+            if (selectedProviderId.isNotBlank()) p[KEY_PROVIDER] = selectedProviderId
+            if (selectedModelId.isNotBlank()) p[KEY_MODEL] = selectedModelId
+            p[KEY_LINUX_MODE] = if (linuxMode == "remote") "remote" else "local"
+            p[KEY_REMOTE_LINUX_URL] = remoteLinuxUrl
+            if (modelGroupsJson.isNotBlank()) p[KEY_MODEL_GROUPS] = modelGroupsJson
+            p[KEY_DESKTOP_INSTALLED] = desktopInstalled
+        }
+    }
+
     companion object {
         private val KEY_LANGUAGE = stringPreferencesKey("language")
         private val KEY_THEME = stringPreferencesKey("theme_mode")
@@ -177,5 +214,6 @@ class AppPreferences(private val context: Context) {
         private val KEY_AUTH_FOLDER_URI = stringPreferencesKey("authorized_folder_uri")
         private val KEY_AUTH_FOLDER_NAME = stringPreferencesKey("authorized_folder_name")
         private val KEY_MODEL_GROUPS = stringPreferencesKey("model_groups_json")
+        private val KEY_PERM_ONBOARDING_DONE = booleanPreferencesKey("permission_onboarding_done")
     }
 }
