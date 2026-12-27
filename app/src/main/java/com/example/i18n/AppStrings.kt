@@ -411,7 +411,7 @@ val ThaiStrings = OmniStrings(
     themeLight = "โหมดสว่าง",
     themeSystem = "ตามระบบ",
     aboutDesc = "แอปแชท AI แบบ Multi-Provider BYOK พร้อม MCP, ระบบสกิล, Linux Workspace และโหมดออฟไลน์ในเครื่อง",
-    versionLabel = "เวอร์ชัน 1.5.0-bata",
+    versionLabel = "เวอร์ชัน 1.6.0-bata",
     securitySummaryTitle = "ความปลอดภัยและข้อมูลส่วนตัว",
     securitySummaryBody = "API Keys และ Token ทั้งหมดถูกเข้ารหัสด้วย Android Keystore บนเครื่องเท่านั้น และหน้าต่าง Preview ปิดการเข้าถึงไฟล์ระบบและสคริปต์ภายนอก",
 
@@ -635,7 +635,7 @@ val EnglishStrings = OmniStrings(
     themeLight = "Light",
     themeSystem = "System",
     aboutDesc = "Multi-provider BYOK AI chat studio featuring MCP connections, installable skills, Linux Workspace, and offline-first storage.",
-    versionLabel = "Version 1.5.0-bata",
+    versionLabel = "Version 1.6.0-bata",
     securitySummaryTitle = "Privacy & Safeguards",
     securitySummaryBody = "All API keys and tokens are encrypted with Android Keystore on-device only. HTML Preview runs sandboxed with file and script restrictions.",
 

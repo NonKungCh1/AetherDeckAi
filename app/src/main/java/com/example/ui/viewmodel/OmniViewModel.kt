@@ -269,8 +269,12 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     _events.tryEmit("${provider.name}: ${result.resolvedModelId}")
                 }
                 val finalContent = when {
-                    result.errorMessage != null && result.fullText.isBlank() ->
-                        "⚠️ ${result.errorMessage}"
+                    result.errorMessage != null && result.fullText.isBlank() -> {
+                        val hint = if (result.errorMessage.contains("HTTP 402")) {
+                            "\n\n(API Key ของผู้ให้บริการนี้เครดิต/โควต้าไม่พอ หรือต้องเปิด Billing — ลองเปลี่ยนไปใช้โมเดลฟรีหรือเติมเครดิตในเว็บผู้ให้บริการ)"
+                        } else ""
+                        "⚠️ ${result.errorMessage}$hint"
+                    }
                     result.fullText.isBlank() ->
                         "⚠️ Empty response from ${provider.name}."
                     else -> result.fullText

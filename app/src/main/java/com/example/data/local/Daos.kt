@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -17,10 +18,10 @@ interface ConversationDao {
     @Query("SELECT * FROM conversations")
     suspend fun getAllOnce(): List<ConversationEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(conversation: ConversationEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertAll(items: List<ConversationEntity>)
 
     @Query("DELETE FROM conversations WHERE id = :id")
@@ -41,10 +42,10 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY createdAt ASC")
     suspend fun getForConversationOnce(conversationId: String): List<MessageEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(message: MessageEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertAll(items: List<MessageEntity>)
 
     @Query("UPDATE messages SET content = :content WHERE id = :id")
@@ -65,10 +66,10 @@ interface ProviderDao {
     @Query("SELECT * FROM provider_configs WHERE id = :id")
     suspend fun getById(id: String): ProviderConfigEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(provider: ProviderConfigEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertAll(items: List<ProviderConfigEntity>)
 
     @Query("DELETE FROM provider_configs WHERE id = :id")
@@ -83,10 +84,10 @@ interface McpDao {
     @Query("SELECT * FROM mcp_servers")
     suspend fun getAllOnce(): List<McpServerEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(server: McpServerEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertAll(items: List<McpServerEntity>)
 
     @Query("DELETE FROM mcp_servers WHERE id = :id")
@@ -101,10 +102,10 @@ interface SkillDao {
     @Query("SELECT * FROM skills")
     suspend fun getAllOnce(): List<SkillEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(skill: SkillEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertAll(items: List<SkillEntity>)
 
     @Query("DELETE FROM skills WHERE id = :id")
