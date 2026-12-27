@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -76,7 +77,11 @@ fun ExtensionsScreen(
     onSaveSkill: (String?, String, String, String, String, String) -> Unit,
     onImportSkillMarkdown: (String) -> Unit,
     onDeleteSkill: (String) -> Unit,
-    initialSection: Int = 0
+    initialSection: Int = 0,
+    onOpenMcpUrl: (String) -> Unit = {},
+    isImportingSkill: Boolean = false,
+    onImportSkillUri: (Uri, () -> Unit) -> Unit = { _, _ -> },
+    onImportSkillGithubUrl: (String, () -> Unit) -> Unit = { _, _ -> }
 ) {
     val strings = LocalAppStrings.current
     // 0 = All (MCP & Skills separated into clear sections), 1 = MCP only, 2 = Skills only
@@ -256,7 +261,8 @@ fun ExtensionsScreen(
                                     editingServer = server
                                     showMcpDialog = true
                                 },
-                                onDelete = { onDeleteMcpServer(server.id) }
+                                onDelete = { onDeleteMcpServer(server.id) },
+                                onOpenUrl = onOpenMcpUrl
                             )
                         }
                     }
@@ -370,7 +376,8 @@ fun ExtensionsScreen(
             onSave = { name, preset, url, desc, token ->
                 onSaveMcpServer(editingServer?.id, name, preset, url, desc, token)
                 showMcpDialog = false
-            }
+            },
+            onOpenUrl = onOpenMcpUrl
         )
     }
 
@@ -387,10 +394,17 @@ fun ExtensionsScreen(
 
     if (showSkillImport) {
         SkillImportDialog(
+            isImporting = isImportingSkill,
             onDismiss = { showSkillImport = false },
             onImport = { md ->
                 onImportSkillMarkdown(md)
                 showSkillImport = false
+            },
+            onImportUri = { uri ->
+                onImportSkillUri(uri) { showSkillImport = false }
+            },
+            onImportGithubUrl = { url ->
+                onImportSkillGithubUrl(url) { showSkillImport = false }
             }
         )
     }

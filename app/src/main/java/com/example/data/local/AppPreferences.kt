@@ -12,8 +12,79 @@ import com.example.i18n.AppLanguage
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.omniDataStore: DataStore<Preferences> by preferencesDataStore(name = "omniai_prefs")
+
+data class ModelGroupMember(
+    val providerId: String,
+    val modelId: String
+)
+
+data class ModelGroup(
+    val id: String,
+    val name: String,
+    val members: List<ModelGroupMember>,
+    val synthesizerIndex: Int = 0
+) {
+    val leadMember: ModelGroupMember?
+        get() = members.getOrNull(synthesizerIndex) ?: members.firstOrNull()
+
+    companion object {
+        const val GROUP_PROVIDER_ID = "__group__"
+
+        fun encodeList(groups: List<ModelGroup>): String {
+            val arr = JSONArray()
+            groups.forEach { g ->
+                val membersArr = JSONArray()
+                g.members.forEach { m ->
+                    membersArr.put(
+                        JSONObject()
+                            .put("providerId", m.providerId)
+                            .put("modelId", m.modelId)
+                    )
+                }
+                arr.put(
+                    JSONObject()
+                        .put("id", g.id)
+                        .put("name", g.name)
+                        .put("synthesizerIndex", g.synthesizerIndex)
+                        .put("members", membersArr)
+                )
+            }
+            return arr.toString()
+        }
+
+        fun decodeList(json: String): List<ModelGroup> {
+            if (json.isBlank()) return emptyList()
+            return try {
+                val arr = JSONArray(json)
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val id = o.optString("id").trim()
+                    val name = o.optString("name").trim()
+                    val mArr = o.optJSONArray("members") ?: JSONArray()
+                    val members = (0 until mArr.length()).mapNotNull { j ->
+                        val mo = mArr.optJSONObject(j) ?: return@mapNotNull null
+                        val pId = mo.optString("providerId").trim()
+                        val mId = mo.optString("modelId").trim()
+                        if (pId.isEmpty() || mId.isEmpty()) null else ModelGroupMember(pId, mId)
+                    }
+                    if (id.isEmpty() || name.isEmpty() || members.isEmpty()) null
+                    else ModelGroup(
+                        id = id,
+                        name = name,
+                        members = members,
+                        synthesizerIndex = o.optInt("synthesizerIndex", 0).coerceIn(0, (members.size - 1).coerceAtLeast(0))
+                    )
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+}
 
 data class OmniPrefs(
     val language: AppLanguage = AppLanguage.TH,
@@ -23,7 +94,10 @@ data class OmniPrefs(
     val linuxMode: String = "local", // "local" or "remote"
     val remoteLinuxUrl: String = "",
     val lastSyncAt: Long = 0L,
-    val desktopInstalled: Boolean = false
+    val desktopInstalled: Boolean = false,
+    val authorizedFolderUri: String = "",
+    val authorizedFolderName: String = "",
+    val modelGroups: List<ModelGroup> = emptyList()
 )
 
 class AppPreferences(private val context: Context) {
@@ -40,7 +114,10 @@ class AppPreferences(private val context: Context) {
             linuxMode = p[KEY_LINUX_MODE] ?: "local",
             remoteLinuxUrl = p[KEY_REMOTE_LINUX_URL] ?: "",
             lastSyncAt = p[KEY_LAST_SYNC] ?: 0L,
-            desktopInstalled = p[KEY_DESKTOP_INSTALLED] ?: false
+            desktopInstalled = p[KEY_DESKTOP_INSTALLED] ?: false,
+            authorizedFolderUri = p[KEY_AUTH_FOLDER_URI] ?: "",
+            authorizedFolderName = p[KEY_AUTH_FOLDER_NAME] ?: "",
+            modelGroups = ModelGroup.decodeList(p[KEY_MODEL_GROUPS].orEmpty())
         )
     }
 
@@ -75,6 +152,19 @@ class AppPreferences(private val context: Context) {
         dataStore.edit { it[KEY_DESKTOP_INSTALLED] = installed }
     }
 
+    suspend fun setAuthorizedFolder(uriString: String, displayName: String) {
+        dataStore.edit {
+            it[KEY_AUTH_FOLDER_URI] = uriString
+            it[KEY_AUTH_FOLDER_NAME] = displayName
+        }
+    }
+
+    suspend fun setModelGroups(groups: List<ModelGroup>) {
+        dataStore.edit {
+            it[KEY_MODEL_GROUPS] = ModelGroup.encodeList(groups)
+        }
+    }
+
     companion object {
         private val KEY_LANGUAGE = stringPreferencesKey("language")
         private val KEY_THEME = stringPreferencesKey("theme_mode")
@@ -84,5 +174,8 @@ class AppPreferences(private val context: Context) {
         private val KEY_REMOTE_LINUX_URL = stringPreferencesKey("remote_linux_url")
         private val KEY_LAST_SYNC = longPreferencesKey("last_sync_at")
         private val KEY_DESKTOP_INSTALLED = booleanPreferencesKey("desktop_installed")
+        private val KEY_AUTH_FOLDER_URI = stringPreferencesKey("authorized_folder_uri")
+        private val KEY_AUTH_FOLDER_NAME = stringPreferencesKey("authorized_folder_name")
+        private val KEY_MODEL_GROUPS = stringPreferencesKey("model_groups_json")
     }
 }

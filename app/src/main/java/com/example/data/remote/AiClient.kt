@@ -1,5 +1,8 @@
 package com.example.data.remote
 
+import com.example.data.local.AttachmentKind
+import com.example.data.local.AttachmentManager
+import com.example.data.local.ChatAttachment
 import com.example.data.local.MessageEntity
 import com.example.data.local.ProviderConfigEntity
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +48,7 @@ class AiClient {
         apiKey: String?,
         history: List<MessageEntity>,
         systemPrompt: String,
+        attachments: List<ChatAttachment> = emptyList(),
         onDelta: (String) -> Unit
     ): AiStreamResult = withContext(Dispatchers.IO) {
         val base = provider.baseUrl.trim().trimEnd('/')
@@ -54,10 +58,10 @@ class AiClient {
         val cleanKey = apiKey.orEmpty().trim()
         return@withContext try {
             when (provider.providerType) {
-                "anthropic" -> callAnthropic(base, modelId, cleanKey, history, systemPrompt, onDelta)
-                "gemini" -> callGemini(normalizeGeminiBaseUrl(base), modelId, cleanKey, history, systemPrompt, onDelta)
-                "ollama" -> callOllama(base, modelId, history, systemPrompt, onDelta)
-                else -> callOpenAiCompatible(base, modelId, cleanKey, history, systemPrompt, onDelta)
+                "anthropic" -> callAnthropic(base, modelId, cleanKey, history, systemPrompt, attachments, onDelta)
+                "gemini" -> callGemini(normalizeGeminiBaseUrl(base), modelId, cleanKey, history, systemPrompt, attachments, onDelta)
+                "ollama" -> callOllama(base, modelId, history, systemPrompt, attachments, onDelta)
+                else -> callOpenAiCompatible(base, modelId, cleanKey, history, systemPrompt, attachments, onDelta)
             }
         } catch (e: Exception) {
             AiStreamResult("", e.localizedMessage ?: "Network request failed")
@@ -280,20 +284,69 @@ class AiClient {
         }
     }
 
+    private fun buildTextAttachmentsBlock(attachments: List<ChatAttachment>): String {
+        val lines = mutableListOf<String>()
+        attachments.forEach { att ->
+            when (att.kind) {
+                AttachmentKind.TEXT -> {
+                    if (!att.textContent.isNullOrBlank()) {
+                        val src = if (att.fromAuthorizedFolder) "authorized folder" else "uploaded"
+                        lines.add("\n\n--- File ($src): ${att.displayName} ---\n${att.textContent}\n--- End File ---")
+                    }
+                }
+                AttachmentKind.BINARY -> {
+                    val info = "Attached file: ${att.displayName} (${att.mimeType}, ${AttachmentManager.formatSize(att.sizeBytes)})"
+                    val extra = att.textContent?.let { "\n$it" }.orEmpty()
+                    lines.add("\n\n[$info]$extra")
+                }
+                else -> Unit
+            }
+        }
+        return lines.joinToString("")
+    }
+
     private fun callOpenAiCompatible(
         base: String,
         modelId: String,
         apiKey: String,
         history: List<MessageEntity>,
         systemPrompt: String,
+        attachments: List<ChatAttachment>,
         onDelta: (String) -> Unit
     ): AiStreamResult {
         val messages = JSONArray()
         if (systemPrompt.isNotBlank()) {
             messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
         }
-        history.filter { it.role == "user" || it.role == "assistant" }.forEach { m ->
-            messages.put(JSONObject().put("role", m.role).put("content", m.content))
+        val filtered = history.filter { it.role == "user" || it.role == "assistant" }
+        val lastUserIdx = filtered.indexOfLast { it.role == "user" }
+        filtered.forEachIndexed { idx, m ->
+            if (idx == lastUserIdx && attachments.isNotEmpty()) {
+                val textBlock = m.content + buildTextAttachmentsBlock(attachments)
+                val images = attachments.filter { it.kind == AttachmentKind.IMAGE && !it.base64Data.isNullOrBlank() }
+                val nonImageBinaryNotes = attachments.filter {
+                    (it.kind == AttachmentKind.AUDIO || it.kind == AttachmentKind.PDF)
+                }.joinToString("") { "\n[Attached ${it.kind.name.lowercase()}: ${it.displayName} (${it.mimeType}, ${AttachmentManager.formatSize(it.sizeBytes)})]" }
+                if (images.isNotEmpty()) {
+                    val parts = JSONArray()
+                    parts.put(JSONObject().put("type", "text").put("text", textBlock + nonImageBinaryNotes))
+                    images.forEach { img ->
+                        parts.put(
+                            JSONObject()
+                                .put("type", "image_url")
+                                .put(
+                                    "image_url",
+                                    JSONObject().put("url", "data:${img.mimeType};base64,${img.base64Data}")
+                                )
+                        )
+                    }
+                    messages.put(JSONObject().put("role", m.role).put("content", parts))
+                } else {
+                    messages.put(JSONObject().put("role", m.role).put("content", textBlock + nonImageBinaryNotes))
+                }
+            } else {
+                messages.put(JSONObject().put("role", m.role).put("content", m.content))
+            }
         }
         val payload = JSONObject()
             .put("model", modelId)
@@ -348,11 +401,36 @@ class AiClient {
         apiKey: String,
         history: List<MessageEntity>,
         systemPrompt: String,
+        attachments: List<ChatAttachment>,
         onDelta: (String) -> Unit
     ): AiStreamResult {
         val messages = JSONArray()
-        history.filter { it.role == "user" || it.role == "assistant" }.forEach { m ->
-            messages.put(JSONObject().put("role", m.role).put("content", m.content))
+        val filtered = history.filter { it.role == "user" || it.role == "assistant" }
+        val lastUserIdx = filtered.indexOfLast { it.role == "user" }
+        filtered.forEachIndexed { idx, m ->
+            if (idx == lastUserIdx && attachments.isNotEmpty()) {
+                val contentArr = JSONArray()
+                val textBlock = m.content + buildTextAttachmentsBlock(attachments) +
+                    attachments.filter { it.kind == AttachmentKind.AUDIO || it.kind == AttachmentKind.PDF }
+                        .joinToString("") { "\n[Attached ${it.kind.name.lowercase()}: ${it.displayName} (${it.mimeType})]" }
+                attachments.filter { it.kind == AttachmentKind.IMAGE && !it.base64Data.isNullOrBlank() }.forEach { img ->
+                    contentArr.put(
+                        JSONObject()
+                            .put("type", "image")
+                            .put(
+                                "source",
+                                JSONObject()
+                                    .put("type", "base64")
+                                    .put("media_type", img.mimeType)
+                                    .put("data", img.base64Data)
+                            )
+                    )
+                }
+                contentArr.put(JSONObject().put("type", "text").put("text", textBlock))
+                messages.put(JSONObject().put("role", m.role).put("content", contentArr))
+            } else {
+                messages.put(JSONObject().put("role", m.role).put("content", m.content))
+            }
         }
         val payload = JSONObject()
             .put("model", modelId)
@@ -393,15 +471,39 @@ class AiClient {
         apiKey: String,
         history: List<MessageEntity>,
         systemPrompt: String,
+        attachments: List<ChatAttachment>,
         onDelta: (String) -> Unit
     ): AiStreamResult {
         val contents = JSONArray()
-        history.filter { it.role == "user" || it.role == "assistant" }.forEach { m ->
+        val filtered = history.filter { it.role == "user" || it.role == "assistant" }
+        val lastUserIdx = filtered.indexOfLast { it.role == "user" }
+        filtered.forEachIndexed { idx, m ->
             val role = if (m.role == "assistant") "model" else "user"
+            val parts = JSONArray()
+            if (idx == lastUserIdx && attachments.isNotEmpty()) {
+                val textBlock = m.content + buildTextAttachmentsBlock(attachments)
+                parts.put(JSONObject().put("text", textBlock))
+                attachments.forEach { att ->
+                    if ((att.kind == AttachmentKind.IMAGE || att.kind == AttachmentKind.AUDIO || att.kind == AttachmentKind.PDF) &&
+                        !att.base64Data.isNullOrBlank()
+                    ) {
+                        parts.put(
+                            JSONObject().put(
+                                "inlineData",
+                                JSONObject()
+                                    .put("mimeType", att.mimeType)
+                                    .put("data", att.base64Data)
+                            )
+                        )
+                    }
+                }
+            } else {
+                parts.put(JSONObject().put("text", m.content))
+            }
             contents.put(
                 JSONObject()
                     .put("role", role)
-                    .put("parts", JSONArray().put(JSONObject().put("text", m.content)))
+                    .put("parts", parts)
             )
         }
         val payload = JSONObject().put("contents", contents).apply {
@@ -491,14 +593,31 @@ class AiClient {
         modelId: String,
         history: List<MessageEntity>,
         systemPrompt: String,
+        attachments: List<ChatAttachment>,
         onDelta: (String) -> Unit
     ): AiStreamResult {
         val messages = JSONArray()
         if (systemPrompt.isNotBlank()) {
             messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
         }
-        history.filter { it.role == "user" || it.role == "assistant" }.forEach { m ->
-            messages.put(JSONObject().put("role", m.role).put("content", m.content))
+        val filtered = history.filter { it.role == "user" || it.role == "assistant" }
+        val lastUserIdx = filtered.indexOfLast { it.role == "user" }
+        filtered.forEachIndexed { idx, m ->
+            if (idx == lastUserIdx && attachments.isNotEmpty()) {
+                val textBlock = m.content + buildTextAttachmentsBlock(attachments) +
+                    attachments.filter { it.kind == AttachmentKind.AUDIO || it.kind == AttachmentKind.PDF }
+                        .joinToString("") { "\n[Attached ${it.kind.name.lowercase()}: ${it.displayName}]" }
+                val msgObj = JSONObject().put("role", m.role).put("content", textBlock)
+                val images = attachments.filter { it.kind == AttachmentKind.IMAGE && !it.base64Data.isNullOrBlank() }
+                if (images.isNotEmpty()) {
+                    val imgArr = JSONArray()
+                    images.forEach { imgArr.put(it.base64Data) }
+                    msgObj.put("images", imgArr)
+                }
+                messages.put(msgObj)
+            } else {
+                messages.put(JSONObject().put("role", m.role).put("content", m.content))
+            }
         }
         val payload = JSONObject()
             .put("model", modelId)

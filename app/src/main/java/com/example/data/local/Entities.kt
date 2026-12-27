@@ -148,6 +148,60 @@ object OmniSeeds {
             requiresApiKey = true
         ),
         ProviderConfigEntity(
+            id = "opencode",
+            name = "OpenCode Zen",
+            providerType = "openai",
+            baseUrl = "https://opencode.ai/zen/v1",
+            defaultModel = "deepseek-r1-0528",
+            availableModelsCsv = "deepseek-r1-0528,qwen3-coder,kimi-k2,grok-3",
+            requiresApiKey = true
+        ),
+        ProviderConfigEntity(
+            id = "deepseek",
+            name = "DeepSeek",
+            providerType = "openai",
+            baseUrl = "https://api.deepseek.com/v1",
+            defaultModel = "deepseek-chat",
+            availableModelsCsv = "deepseek-chat,deepseek-reasoner",
+            requiresApiKey = true
+        ),
+        ProviderConfigEntity(
+            id = "grok",
+            name = "Grok (xAI)",
+            providerType = "openai",
+            baseUrl = "https://api.x.ai/v1",
+            defaultModel = "grok-3-mini",
+            availableModelsCsv = "grok-3,grok-3-mini,grok-2-latest",
+            requiresApiKey = true
+        ),
+        ProviderConfigEntity(
+            id = "antigravity",
+            name = "Google Antigravity",
+            providerType = "gemini",
+            baseUrl = "https://generativelanguage.googleapis.com/v1beta",
+            defaultModel = "gemini-flash-latest",
+            availableModelsCsv = "gemini-flash-latest,gemini-pro-latest,gemini-2.5-flash,gemini-2.5-pro",
+            requiresApiKey = true
+        ),
+        ProviderConfigEntity(
+            id = "qwen",
+            name = "Qwen (DashScope)",
+            providerType = "openai",
+            baseUrl = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+            defaultModel = "qwen-plus",
+            availableModelsCsv = "qwen-max,qwen-plus,qwen-turbo,qwen-coder-plus,qwq-plus",
+            requiresApiKey = true
+        ),
+        ProviderConfigEntity(
+            id = "kimi",
+            name = "Kimi (Moonshot)",
+            providerType = "openai",
+            baseUrl = "https://api.moonshot.ai/v1",
+            defaultModel = "moonshot-v1-8k",
+            availableModelsCsv = "kimi-k2-0711-preview,moonshot-v1-8k,moonshot-v1-32k,moonshot-v1-128k",
+            requiresApiKey = true
+        ),
+        ProviderConfigEntity(
             id = "ollama",
             name = "Ollama (Offline / LAN)",
             providerType = "ollama",
@@ -188,72 +242,5 @@ object OmniSeeds {
         )
     )
 
-    fun defaultSkills(): List<SkillEntity> = listOf(
-        SkillEntity(
-            id = "skill_code_reviewer",
-            name = "Code Reviewer Pro",
-            description = "Analyzes code for bugs, security risks, readability, and clean architecture.",
-            category = "Engineering",
-            systemInstructions = "Act as a senior code reviewer. Check correctness, edge cases, security issues, performance, and maintainability. Give concise, actionable diffs and explain why.",
-            tagsCsv = "code,review,security",
-            isInstalled = true,
-            isEnabled = true,
-            isBuiltIn = true
-        ),
-        SkillEntity(
-            id = "skill_th_en_translator",
-            name = "Thai / Eng Dev Translator",
-            description = "Bilingual technical explanations in natural Thai while preserving code terms in English.",
-            category = "Language",
-            systemInstructions = "Respond clearly in the user's language (Thai or English). When explaining in Thai, keep programming keywords, API names, and error identifiers in English for precision.",
-            tagsCsv = "thai,english,docs",
-            isInstalled = true,
-            isEnabled = true,
-            isBuiltIn = true
-        ),
-        SkillEntity(
-            id = "skill_linux_devops",
-            name = "Linux & DevOps Copilot",
-            description = "Produces safe, copy-ready shell commands, Dockerfiles, and CI workflows.",
-            category = "DevOps",
-            systemInstructions = "Focus on safe Linux, Docker, systemd, nginx, and CI/CD commands. Warn before destructive commands and explain flags briefly.",
-            tagsCsv = "linux,bash,docker",
-            isInstalled = true,
-            isEnabled = false,
-            isBuiltIn = true
-        ),
-        SkillEntity(
-            id = "skill_sql_architect",
-            name = "SQL & Supabase Architect",
-            description = "Designs normalized schemas, indexes, and strict Row-Level Security policies.",
-            category = "Database",
-            systemInstructions = "Design normalized SQL schemas with proper foreign keys, indexes, and RLS policies. Never expose sensitive keys or allow unauthenticated mutations.",
-            tagsCsv = "sql,supabase,schema",
-            isInstalled = false,
-            isEnabled = false,
-            isBuiltIn = true
-        ),
-        SkillEntity(
-            id = "skill_ui_prototyper",
-            name = "Live HTML UI Prototyper",
-            description = "Outputs standalone single-file HTML/CSS previews ready for the Linux Preview tab.",
-            category = "Design",
-            systemInstructions = "When asked to design a UI or dashboard, output a single self-contained ```html code block using modern responsive CSS with dark obsidian styling.",
-            tagsCsv = "html,css,preview",
-            isInstalled = true,
-            isEnabled = false,
-            isBuiltIn = true
-        ),
-        SkillEntity(
-            id = "skill_git_commit",
-            name = "Git & Release Helper",
-            description = "Writes clean Conventional Commit messages, PR summaries, and changelogs.",
-            category = "Engineering",
-            systemInstructions = "Format commit messages with Conventional Commits (feat, fix, refactor, docs, chore). Keep subject lines under 72 chars and add clear bulleted body text.",
-            tagsCsv = "git,pr,changelog",
-            isInstalled = false,
-            isEnabled = false,
-            isBuiltIn = true
-        )
-    )
+    fun defaultSkills(): List<SkillEntity> = emptyList()
 }

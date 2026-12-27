@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -117,10 +120,16 @@ fun SettingsScreen(
     onSelectTheme: (ThemeMode) -> Unit,
     onSyncNow: () -> Unit,
     onAuthChanged: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    authorizedFolderFileCount: Int = 0,
+    onGrantFolderAccess: (Uri) -> Unit = {},
+    onRevokeFolderAccess: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
+    val folderTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri -> if (uri != null) onGrantFolderAccess(uri) }
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
@@ -301,6 +310,69 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                }
+            }
+
+            // 1.5 Device Folder Access (Scoped SAF Permission for AI)
+            item(key = "folder_access") {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = TerminalEmerald,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = strings.folderAccessTitle,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+                        Text(
+                            text = if (prefs.authorizedFolderName.isNotBlank()) {
+                                "${strings.folderAccessActive} ${prefs.authorizedFolderName} ($authorizedFolderFileCount)"
+                            } else {
+                                strings.folderAccessEmpty
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { folderTreeLauncher.launch(null) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_grant_folder_button")
+                            ) {
+                                Text(strings.grantFolderAccess, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (prefs.authorizedFolderUri.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = onRevokeFolderAccess,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("settings_revoke_folder_button")
+                                ) {
+                                    Text(strings.revokeFolderAccess, maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }
@@ -828,36 +900,93 @@ private fun ProviderEditorDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        listOf("openai", "ollama", "anthropic", "gemini").forEach { p ->
+                        val presets = listOf(
+                            "openai" to "OpenAI",
+                            "anthropic" to "Claude",
+                            "gemini" to "Gemini",
+                            "opencode" to "OpenCode",
+                            "deepseek" to "DeepSeek",
+                            "grok" to "Grok",
+                            "antigravity" to "Antigravity",
+                            "qwen" to "Qwen",
+                            "kimi" to "Kimi",
+                            "ollama" to "Ollama"
+                        )
+                        presets.forEach { (presetKey, label) ->
+                            val isSelected = when (presetKey) {
+                                "opencode" -> baseUrl.contains("opencode.ai", true)
+                                "deepseek" -> baseUrl.contains("deepseek.com", true)
+                                "grok" -> baseUrl.contains("api.x.ai", true)
+                                "antigravity" -> name.contains("Antigravity", true)
+                                "qwen" -> baseUrl.contains("dashscope", true)
+                                "kimi" -> baseUrl.contains("moonshot", true)
+                                else -> type == presetKey && !baseUrl.contains("opencode") && !baseUrl.contains("deepseek") && !baseUrl.contains("api.x.ai") && !baseUrl.contains("dashscope") && !baseUrl.contains("moonshot") && !name.contains("Antigravity", true)
+                            }
                             FilterChip(
-                                selected = type == p,
+                                selected = isSelected,
                                 onClick = {
-                                    type = p
                                     fetchStatusText = null
-                                    when (p) {
-                                        "ollama" -> {
-                                            baseUrl = "http://10.0.2.2:11434"
-                                            availableModels = listOf("llama3.2", "qwen2.5-coder:7b", "gemma3:4b")
-                                            selectedModel = availableModels.first()
+                                    when (presetKey) {
+                                        "opencode" -> {
+                                            name = "OpenCode Zen"
+                                            type = "openai"
+                                            baseUrl = "https://opencode.ai/zen/v1"
+                                            availableModels = listOf("deepseek-r1-0528", "qwen3-coder", "kimi-k2", "grok-3")
                                         }
-                                        "anthropic" -> {
-                                            baseUrl = "https://api.anthropic.com/v1"
-                                            availableModels = listOf("claude-3-7-sonnet-20250219", "claude-3-5-sonnet-latest", "claude-3-5-haiku-latest")
-                                            selectedModel = availableModels.first()
+                                        "deepseek" -> {
+                                            name = "DeepSeek"
+                                            type = "openai"
+                                            baseUrl = "https://api.deepseek.com/v1"
+                                            availableModels = listOf("deepseek-chat", "deepseek-reasoner")
                                         }
-                                        "gemini" -> {
+                                        "grok" -> {
+                                            name = "Grok (xAI)"
+                                            type = "openai"
+                                            baseUrl = "https://api.x.ai/v1"
+                                            availableModels = listOf("grok-3", "grok-3-mini", "grok-2-latest")
+                                        }
+                                        "antigravity" -> {
+                                            name = "Google Antigravity"
+                                            type = "gemini"
                                             baseUrl = "https://generativelanguage.googleapis.com/v1beta"
                                             availableModels = listOf("gemini-flash-latest", "gemini-pro-latest", "gemini-2.5-flash", "gemini-2.5-pro")
-                                            selectedModel = availableModels.first()
+                                        }
+                                        "qwen" -> {
+                                            name = "Qwen (DashScope)"
+                                            type = "openai"
+                                            baseUrl = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+                                            availableModels = listOf("qwen-max", "qwen-plus", "qwen-turbo", "qwen-coder-plus")
+                                        }
+                                        "kimi" -> {
+                                            name = "Kimi (Moonshot)"
+                                            type = "openai"
+                                            baseUrl = "https://api.moonshot.ai/v1"
+                                            availableModels = listOf("kimi-k2-0711-preview", "moonshot-v1-8k", "moonshot-v1-32k")
+                                        }
+                                        "ollama" -> {
+                                            type = "ollama"
+                                            baseUrl = "http://10.0.2.2:11434"
+                                            availableModels = listOf("llama3.2", "qwen2.5-coder:7b", "gemma3:4b")
+                                        }
+                                        "anthropic" -> {
+                                            type = "anthropic"
+                                            baseUrl = "https://api.anthropic.com/v1"
+                                            availableModels = listOf("claude-3-7-sonnet-20250219", "claude-3-5-sonnet-latest", "claude-3-5-haiku-latest")
+                                        }
+                                        "gemini" -> {
+                                            type = "gemini"
+                                            baseUrl = "https://generativelanguage.googleapis.com/v1beta"
+                                            availableModels = listOf("gemini-flash-latest", "gemini-pro-latest", "gemini-2.5-flash", "gemini-2.5-pro")
                                         }
                                         else -> {
+                                            type = "openai"
                                             baseUrl = "https://api.openai.com/v1"
                                             availableModels = listOf("gpt-4o-mini", "gpt-4o", "o3-mini")
-                                            selectedModel = availableModels.first()
                                         }
                                     }
+                                    selectedModel = availableModels.first()
                                 },
-                                label = { Text(p.replaceFirstChar { it.uppercase() }, maxLines = 1) }
+                                label = { Text(label, maxLines = 1) }
                             )
                         }
                     }

@@ -30,16 +30,22 @@ abstract class OmniDatabase : RoomDatabase() {
 
     suspend fun ensureSeeded() {
         val existingProviders = providerDao().getAllOnce()
+        val defaults = OmniSeeds.defaultProviders()
         if (existingProviders.isEmpty()) {
-            providerDao().upsertAll(OmniSeeds.defaultProviders())
+            providerDao().upsertAll(defaults)
         } else {
+            val existingIds = existingProviders.map { it.id }.toSet()
+            val missing = defaults.filter { it.id !in existingIds }
+            if (missing.isNotEmpty()) {
+                providerDao().upsertAll(missing)
+            }
             existingProviders.firstOrNull { it.id == "gemini" }?.let { gemini ->
                 val deprecated = setOf("gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash")
                 val needsUpgrade = gemini.defaultModel in deprecated ||
                     gemini.availableModelsCsv.contains("gemini-2.0-flash") ||
                     gemini.availableModelsCsv.contains("gemini-1.5-")
                 if (needsUpgrade) {
-                    val fresh = OmniSeeds.defaultProviders().first { it.id == "gemini" }
+                    val fresh = defaults.first { it.id == "gemini" }
                     providerDao().upsert(
                         gemini.copy(
                             baseUrl = fresh.baseUrl,
@@ -53,9 +59,8 @@ abstract class OmniDatabase : RoomDatabase() {
         if (mcpDao().getAllOnce().isEmpty()) {
             mcpDao().upsertAll(OmniSeeds.defaultMcpServers())
         }
-        if (skillDao().getAllOnce().isEmpty()) {
-            skillDao().upsertAll(OmniSeeds.defaultSkills())
-        }
+        // Remove pre-bundled built-in skills so users manage their own skills cleanly
+        skillDao().deleteBuiltIn()
     }
 
     companion object {

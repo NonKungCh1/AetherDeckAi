@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.AlertDialog
@@ -63,6 +64,7 @@ import com.example.i18n.LocalAppStrings
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.RoseError
+import com.example.ui.theme.SkyCyan
 import com.example.ui.theme.TerminalEmerald
 import com.example.ui.viewmodel.TestStatus
 
@@ -76,7 +78,8 @@ fun McpScreen(
     onToggleEnabled: (McpServerEntity) -> Unit,
     onDiscoverTools: (McpServerEntity) -> Unit,
     onSaveServer: (String?, String, String, String, String, String?) -> Unit,
-    onDeleteServer: (String) -> Unit
+    onDeleteServer: (String) -> Unit,
+    onOpenUrl: (String) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     var editingServer by remember { mutableStateOf<McpServerEntity?>(null) }
@@ -152,7 +155,8 @@ fun McpScreen(
                         editingServer = server
                         showAddDialog = true
                     },
-                    onDelete = { onDeleteServer(server.id) }
+                    onDelete = { onDeleteServer(server.id) },
+                    onOpenUrl = onOpenUrl
                 )
             }
         }
@@ -166,7 +170,8 @@ fun McpScreen(
             onSave = { name, preset, url, desc, token ->
                 onSaveServer(editingServer?.id, name, preset, url, desc, token)
                 showAddDialog = false
-            }
+            },
+            onOpenUrl = onOpenUrl
         )
     }
 }
@@ -180,12 +185,19 @@ internal fun McpServerCard(
     onToggleEnabled: () -> Unit,
     onDiscoverTools: () -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onOpenUrl: (String) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val tools = remember(server.discoveredToolsJson) {
         McpClient.decodeToolsJson(server.discoveredToolsJson)
     }
+    val fallbackUrl = remember(server.presetType, server.endpointUrl) {
+        McpClient.fallbackConnectUrl(server.presetType, server.endpointUrl)
+    }
+    val authUrlToOpen = (status as? TestStatus.AuthRequired)?.authUrl ?: fallbackUrl
+    val isAuthRequired = status is TestStatus.AuthRequired || server.status == "auth_required"
+
     val icon = when (server.presetType) {
         "github" -> Icons.Outlined.Code
         "supabase" -> Icons.Outlined.Storage
@@ -194,12 +206,14 @@ internal fun McpServerCard(
     }
     val dotColor = when {
         status is TestStatus.Success || server.status == "connected" -> TerminalEmerald
+        isAuthRequired -> SkyCyan
         status is TestStatus.Error || server.status == "error" -> RoseError
         else -> AmberWarning
     }
     val pillText = when {
         status is TestStatus.Testing -> strings.testing
         status is TestStatus.Success -> status.message
+        isAuthRequired -> strings.mcpAuthRequired
         status is TestStatus.Error -> strings.error
         server.status == "connected" -> strings.connected
         else -> strings.disconnected
@@ -267,17 +281,46 @@ internal fun McpServerCard(
                             )
                         }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        FlowRow(
+                            verticalArrangement = Arrangement.Center,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             StatusPill(text = pillText, dotColor = dotColor)
-                            if (hasToken) {
-                                StatusPill(text = "TOKEN", dotColor = TerminalEmerald)
+                            when {
+                                hasToken -> StatusPill(text = "TOKEN", dotColor = TerminalEmerald)
+                                isAuthRequired -> StatusPill(text = strings.mcpWebAuthBadge, dotColor = SkyCyan)
+                                else -> StatusPill(text = strings.mcpNoKeyBadge, dotColor = TerminalEmerald)
                             }
                         }
 
-                        if (status is TestStatus.Error) {
+                        if (status is TestStatus.AuthRequired) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = SkyCyan.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "${strings.mcpAutoOpenAuthHint} (${status.message})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Button(
+                                        onClick = { onOpenUrl(status.authUrl) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.testTag("mcp_open_auth_${server.id}")
+                                    ) {
+                                        Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(strings.mcpOpenConnectPage)
+                                    }
+                                }
+                            }
+                        } else if (status is TestStatus.Error) {
                             Text(
                                 status.message,
                                 style = MaterialTheme.typography.labelSmall,
@@ -333,9 +376,24 @@ internal fun McpServerCard(
                                     Icon(Icons.Outlined.Refresh, null, Modifier.size(16.dp))
                                 }
                                 Spacer(Modifier.width(6.dp))
-                                Text(strings.syncTools)
+                                Text(
+                                    if (tools.isEmpty() && server.status != "connected") strings.mcpConnectButton
+                                    else strings.syncTools
+                                )
                             }
                             Row {
+                                if (!authUrlToOpen.isNullOrBlank()) {
+                                    IconButton(
+                                        onClick = { onOpenUrl(authUrlToOpen) },
+                                        modifier = Modifier.testTag("mcp_browser_${server.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.OpenInBrowser,
+                                            contentDescription = strings.mcpOpenConnectPage,
+                                            tint = SkyCyan
+                                        )
+                                    }
+                                }
                                 IconButton(onClick = onEdit) {
                                     Icon(Icons.Outlined.Edit, contentDescription = strings.edit)
                                 }
@@ -360,7 +418,8 @@ internal fun McpEditorDialog(
     initial: McpServerEntity?,
     initialToken: String,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String) -> Unit
+    onSave: (String, String, String, String, String) -> Unit,
+    onOpenUrl: (String) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
@@ -368,6 +427,12 @@ internal fun McpEditorDialog(
     var endpoint by remember { mutableStateOf(initial?.endpointUrl.orEmpty()) }
     var desc by remember { mutableStateOf(initial?.description.orEmpty()) }
     var token by remember { mutableStateOf(initialToken) }
+    val presetUrls = remember {
+        setOf("github", "supabase", "vercel").mapNotNull { McpClient.presetEndpoint(it) }.toSet()
+    }
+    val connectUrl = remember(preset, endpoint) {
+        McpClient.fallbackConnectUrl(preset, endpoint)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -395,7 +460,16 @@ internal fun McpEditorDialog(
                     listOf("github", "supabase", "vercel", "custom").forEach { p ->
                         FilterChip(
                             selected = preset == p,
-                            onClick = { preset = p },
+                            onClick = {
+                                preset = p
+                                val suggested = McpClient.presetEndpoint(p)
+                                if (suggested != null && (endpoint.isBlank() || endpoint in presetUrls)) {
+                                    endpoint = suggested
+                                }
+                                if (p != "custom" && name.isBlank()) {
+                                    name = "${p.replaceFirstChar { it.uppercase() }} MCP"
+                                }
+                            },
                             label = { Text(p.replaceFirstChar { it.uppercase() }, maxLines = 1) }
                         )
                     }
@@ -411,11 +485,24 @@ internal fun McpEditorDialog(
                     value = token,
                     onValueChange = { token = it },
                     label = { Text(strings.mcpTokenLabel) },
-                    supportingText = { Text(strings.mcpTokenHint) },
+                    supportingText = { Text(strings.mcpTokenOptionalHint) },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (!connectUrl.isNullOrBlank()) {
+                    OutlinedButton(
+                        onClick = { onOpenUrl(connectUrl) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("mcp_dialog_open_connect")
+                    ) {
+                        Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.mcpOpenConnectPage)
+                    }
+                }
                 OutlinedTextField(
                     value = desc,
                     onValueChange = { desc = it },

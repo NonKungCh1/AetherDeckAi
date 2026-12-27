@@ -2,12 +2,14 @@ package com.example.di
 
 import android.content.Context
 import com.example.data.local.AppPreferences
+import com.example.data.local.AttachmentManager
 import com.example.data.local.OmniDatabase
 import com.example.data.local.SecureKeyVault
 import com.example.data.remote.AiClient
 import com.example.data.remote.LinuxWorkspaceEngine
 import com.example.data.remote.McpClient
 import com.example.data.remote.NetworkMonitor
+import com.example.data.remote.SkillImporter
 import com.example.data.sync.CloudSyncRepository
 
 class AppContainer(context: Context) {
@@ -19,5 +21,7 @@ class AppContainer(context: Context) {
     val aiClient: AiClient = AiClient()
     val mcpClient: McpClient = McpClient()
     val linuxEngine: LinuxWorkspaceEngine = LinuxWorkspaceEngine()
+    val attachmentManager: AttachmentManager = AttachmentManager(appContext)
+    val skillImporter: SkillImporter = SkillImporter(appContext)
     val cloudSync: CloudSyncRepository = CloudSyncRepository(appContext, database)
 }

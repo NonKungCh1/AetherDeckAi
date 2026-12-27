@@ -1,14 +1,19 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.EditText
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,17 +32,26 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Menu
@@ -48,10 +62,14 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +78,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -84,8 +103,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
+import com.example.data.local.AttachmentKind
+import com.example.data.local.AttachmentManager
+import com.example.data.local.ChatAttachment
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.verticalScroll
 import com.example.data.local.McpServerEntity
 import com.example.data.local.MessageEntity
+import com.example.data.local.ModelGroup
+import com.example.data.local.ModelGroupMember
 import com.example.data.local.OmniPrefs
 import com.example.data.local.ProviderConfigEntity
 import com.example.data.local.SkillEntity
@@ -129,7 +156,14 @@ fun ChatScreen(
     onOpenLinux: () -> Unit,
     onRunCodeInLinux: (String, String) -> Unit,
     onPreviewHtml: (String) -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    pendingAttachments: List<ChatAttachment> = emptyList(),
+    authorizedFolderFileCount: Int = 0,
+    onAttachUri: (Uri) -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
+    onGrantFolderAccess: (Uri) -> Unit = {},
+    onSaveModelGroup: (String?, String, List<ModelGroupMember>, Int) -> Unit = { _, _, _, _ -> },
+    onDeleteModelGroup: (String) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val isDark = when (prefs.themeMode) {
@@ -142,6 +176,23 @@ fun ChatScreen(
     var showModeMenu by remember { mutableStateOf(false) }
     var showContextMenu by remember { mutableStateOf(false) }
     var showPlusMenu by remember { mutableStateOf(false) }
+    var showOutsidePermDialog by remember { mutableStateOf(false) }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) onAttachUri(uri) }
+
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) onAttachUri(uri) }
+
+    val anyFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) onAttachUri(uri) }
+
+    val folderTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri -> if (uri != null) onGrantFolderAccess(uri) }
 
     var draftText by remember { mutableStateOf(initialDraft) }
     var pendingText by remember { mutableStateOf<String?>(null) }
@@ -159,10 +210,17 @@ fun ChatScreen(
     val unconfiguredProviders = remember(providers, configuredKeys) {
         providers.filter { it.providerType != "ollama" && !hasKeyForProvider(it) }
     }
-    val selectedProvider = providers.firstOrNull { it.id == prefs.selectedProviderId }
-        ?: readyProviders.firstOrNull()
-        ?: providers.firstOrNull()
-    val selectedModel = prefs.selectedModelId.ifBlank { selectedProvider?.defaultModel.orEmpty() }
+    val isGroupSelected = prefs.selectedProviderId == ModelGroup.GROUP_PROVIDER_ID
+    val selectedGroup = if (isGroupSelected) {
+        prefs.modelGroups.firstOrNull { it.id == prefs.selectedModelId }
+    } else null
+    val selectedProvider = if (!isGroupSelected) {
+        providers.firstOrNull { it.id == prefs.selectedProviderId }
+            ?: readyProviders.firstOrNull()
+            ?: providers.firstOrNull()
+    } else null
+    val selectedModel = if (selectedGroup != null) selectedGroup.name
+    else prefs.selectedModelId.ifBlank { selectedProvider?.defaultModel.orEmpty() }
     val activeSkillsCount = skills.count { it.isInstalled && it.isEnabled }
     val activeMcpCount = mcpServers.count { it.isEnabled }
     val isLocalProvider = selectedProvider?.providerType == "ollama"
@@ -530,6 +588,93 @@ fun ChatScreen(
                             .padding(start = 18.dp, end = 10.dp, top = 14.dp, bottom = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        if (prefs.authorizedFolderName.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = TerminalEmerald.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, TerminalEmerald.copy(alpha = 0.35f)),
+                                modifier = Modifier.clickable { folderTreeLauncher.launch(null) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.FolderOpen,
+                                        contentDescription = null,
+                                        tint = TerminalEmerald,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "${prefs.authorizedFolderName} ($authorizedFolderFileCount)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TerminalEmerald,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        if (pendingAttachments.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                pendingAttachments.forEach { att ->
+                                    val icon = when (att.kind) {
+                                        AttachmentKind.IMAGE -> Icons.Outlined.Image
+                                        AttachmentKind.AUDIO -> Icons.Outlined.AudioFile
+                                        else -> Icons.Outlined.AttachFile
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = pillBg,
+                                        border = BorderStroke(1.dp, cardBorder)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 2.dp, end = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(icon, contentDescription = null, tint = SkyCyan, modifier = Modifier.size(15.dp))
+                                            Text(
+                                                text = att.displayName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = primaryText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.widthIn(max = 110.dp)
+                                            )
+                                            val sz = AttachmentManager.formatSize(att.sizeBytes)
+                                            if (sz.isNotEmpty()) {
+                                                Text(
+                                                    text = sz,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = mutedText,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onRemoveAttachment(att.id) },
+                                                modifier = Modifier.testTag("remove_attachment_${att.id}")
+                                            ) {
+                                                Icon(
+                                                    Icons.Outlined.Close,
+                                                    contentDescription = strings.delete,
+                                                    tint = mutedText,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         val inputHint = if (!isOnline && !isLocalProvider) strings.offlineChatHint else strings.describeTaskHint
                         AndroidView(
                             factory = { ctx ->
@@ -624,18 +769,45 @@ fun ChatScreen(
                                         onDismissRequest = { showPlusMenu = false }
                                     ) {
                                         DropdownMenuItem(
+                                            text = { Text(strings.attachImage) },
+                                            leadingIcon = { Icon(Icons.Outlined.Image, null, tint = SkyCyan) },
+                                            onClick = {
+                                                showPlusMenu = false
+                                                imagePickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(strings.attachAudio) },
+                                            leadingIcon = { Icon(Icons.Outlined.AudioFile, null, tint = TerminalEmerald) },
+                                            onClick = {
+                                                showPlusMenu = false
+                                                audioPickerLauncher.launch(arrayOf("audio/*"))
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(strings.attachAnyFile) },
+                                            leadingIcon = { Icon(Icons.Outlined.AttachFile, null) },
+                                            onClick = {
+                                                showPlusMenu = false
+                                                showOutsidePermDialog = true
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(strings.grantFolderAccess) },
+                                            leadingIcon = { Icon(Icons.Outlined.FolderOpen, null, tint = AmberWarning) },
+                                            onClick = {
+                                                showPlusMenu = false
+                                                folderTreeLauncher.launch(null)
+                                            }
+                                        )
+                                        HorizontalDivider()
+                                        DropdownMenuItem(
                                             text = { Text(strings.promptSuggest1, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) },
                                             onClick = {
                                                 setComposerText(strings.promptSuggest1)
-                                                showPlusMenu = false
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(strings.promptSuggest2, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                            leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) },
-                                            onClick = {
-                                                setComposerText(strings.promptSuggest2)
                                                 showPlusMenu = false
                                             }
                                         )
@@ -674,13 +846,14 @@ fun ChatScreen(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Icon(
-                                                Icons.Outlined.AutoAwesome,
+                                                if (selectedGroup != null) Icons.Outlined.Groups else Icons.Outlined.AutoAwesome,
                                                 contentDescription = strings.selectModel,
-                                                tint = SkyCyan,
+                                                tint = if (selectedGroup != null) TerminalEmerald else SkyCyan,
                                                 modifier = Modifier.size(15.dp)
                                             )
                                             Text(
-                                                text = selectedModel.substringAfterLast('/').ifBlank { strings.selectModel },
+                                                text = if (selectedGroup != null) selectedGroup.name
+                                                else selectedModel.substringAfterLast('/').ifBlank { strings.selectModel },
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = primaryText,
                                                 maxLines = 1,
@@ -712,7 +885,7 @@ fun ChatScreen(
                             }
 
                             // Circular Up-Arrow Send Button (↑)
-                            val canSend = draftText.isNotBlank()
+                            val canSend = draftText.isNotBlank() || pendingAttachments.isNotEmpty()
                             Surface(
                                 shape = CircleShape,
                                 color = when {
@@ -757,12 +930,46 @@ fun ChatScreen(
         }
     }
 
+    if (showOutsidePermDialog) {
+        AlertDialog(
+            onDismissRequest = { showOutsidePermDialog = false },
+            title = { Text(strings.outsideFilePermTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(strings.outsideFilePermBody, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        strings.attachmentLimitHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showOutsidePermDialog = false
+                        anyFileLauncher.launch(arrayOf("*/*"))
+                    },
+                    modifier = Modifier.testTag("confirm_outside_file_perm")
+                ) {
+                    Text(strings.allowAccess)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOutsidePermDialog = false }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
+    }
+
     if (showModelMenu) {
         ModelPickerBottomSheet(
+            modelGroups = prefs.modelGroups,
             readyProviders = readyProviders,
             unconfiguredProviders = unconfiguredProviders,
-            selectedProviderId = selectedProvider?.id.orEmpty(),
-            selectedModelId = selectedModel,
+            selectedProviderId = if (selectedGroup != null) ModelGroup.GROUP_PROVIDER_ID else selectedProvider?.id.orEmpty(),
+            selectedModelId = if (selectedGroup != null) selectedGroup.id else selectedModel,
             providerTestStatuses = providerTestStatuses,
             isDark = isDark,
             onDismiss = { showModelMenu = false },
@@ -770,6 +977,8 @@ fun ChatScreen(
                 onSelectModel(pId, mId)
                 showModelMenu = false
             },
+            onSaveGroup = onSaveModelGroup,
+            onDeleteGroup = onDeleteModelGroup,
             onRefreshProvider = onRefreshProviderModels,
             onOpenSettings = {
                 showModelMenu = false
@@ -779,9 +988,10 @@ fun ChatScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ModelPickerBottomSheet(
+    modelGroups: List<ModelGroup>,
     readyProviders: List<ProviderConfigEntity>,
     unconfiguredProviders: List<ProviderConfigEntity>,
     selectedProviderId: String,
@@ -790,12 +1000,16 @@ private fun ModelPickerBottomSheet(
     isDark: Boolean,
     onDismiss: () -> Unit,
     onSelectModel: (String, String) -> Unit,
+    onSaveGroup: (String?, String, List<ModelGroupMember>, Int) -> Unit,
+    onDeleteGroup: (String) -> Unit,
     onRefreshProvider: (ProviderConfigEntity) -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
+    var showGroupEditor by remember { mutableStateOf(false) }
+    var editingGroup by remember { mutableStateOf<ModelGroup?>(null) }
 
     val cardBg = if (isDark) Color(0xFF141B26) else Color(0xFFF1F5F9)
     val cardBorder = if (isDark) Color(0xFF253245) else Color(0xFFD5DFEB)
@@ -890,6 +1104,126 @@ private fun ModelPickerBottomSheet(
                     .heightIn(max = 420.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (query.isBlank()) {
+                    item(key = "groups_section") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = TerminalEmerald.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, TerminalEmerald.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Groups,
+                                            contentDescription = null,
+                                            tint = TerminalEmerald,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                        Text(
+                                            text = strings.aiGroupsTitle,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Button(
+                                        onClick = {
+                                            editingGroup = null
+                                            showGroupEditor = true
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("create_model_group_button")
+                                    ) {
+                                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(strings.createGroupBtn, maxLines = 1)
+                                    }
+                                }
+
+                                if (modelGroups.isEmpty()) {
+                                    Text(
+                                        text = strings.groupEmptyHint,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = mutedText
+                                    )
+                                } else {
+                                    modelGroups.forEach { grp ->
+                                        val isGrpSelected = selectedProviderId == ModelGroup.GROUP_PROVIDER_ID && selectedModelId == grp.id
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (isGrpSelected) TerminalEmerald.copy(alpha = 0.16f) else cardBg,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isGrpSelected) TerminalEmerald.copy(alpha = 0.6f) else cardBorder
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { onSelectModel(ModelGroup.GROUP_PROVIDER_ID, grp.id) }
+                                                .testTag("model_group_item_${grp.id}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = grp.name,
+                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = if (isGrpSelected) TerminalEmerald else MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = grp.members.joinToString(" + ") { it.modelId.substringAfterLast('/') },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = mutedText,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Row {
+                                                    IconButton(onClick = {
+                                                        editingGroup = grp
+                                                        showGroupEditor = true
+                                                    }) {
+                                                        Icon(Icons.Outlined.Edit, contentDescription = strings.edit, modifier = Modifier.size(18.dp))
+                                                    }
+                                                    IconButton(onClick = { onDeleteGroup(grp.id) }) {
+                                                        Icon(
+                                                            Icons.Outlined.DeleteOutline,
+                                                            contentDescription = strings.delete,
+                                                            tint = MaterialTheme.colorScheme.error,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (filteredReady.isNotEmpty()) {
                     items(filteredReady, key = { it.id }) { provider ->
                         val status = providerTestStatuses[provider.id]
@@ -1056,6 +1390,153 @@ private fun ModelPickerBottomSheet(
             }
         }
     }
+
+    if (showGroupEditor) {
+        ModelGroupEditorDialog(
+            initial = editingGroup,
+            readyProviders = readyProviders,
+            onDismiss = { showGroupEditor = false },
+            onSave = { name, members, synthIdx ->
+                onSaveGroup(editingGroup?.id, name, members, synthIdx)
+                showGroupEditor = false
+                onDismiss()
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModelGroupEditorDialog(
+    initial: ModelGroup?,
+    readyProviders: List<ProviderConfigEntity>,
+    onDismiss: () -> Unit,
+    onSave: (String, List<ModelGroupMember>, Int) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var selected by remember { mutableStateOf(initial?.members.orEmpty()) }
+    var synthIndex by remember { mutableIntStateOf(initial?.synthesizerIndex ?: 0) }
+
+    val availableChoices = remember(readyProviders) {
+        readyProviders.flatMap { p ->
+            p.models.take(8).map { m -> p to m }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) strings.createGroupBtn else strings.editGroupTitle) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(strings.groupNameLabel) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("group_name_input")
+                )
+                Text(
+                    text = strings.selectGroupMembersHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (availableChoices.isEmpty()) {
+                    Text(
+                        text = strings.groupNoReadyMembers,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AmberWarning
+                    )
+                } else {
+                    availableChoices.forEach { (provider, model) ->
+                        val member = ModelGroupMember(provider.id, model)
+                        val checked = member in selected
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (checked) TerminalEmerald.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                1.dp,
+                                if (checked) TerminalEmerald.copy(alpha = 0.5f)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    selected = if (checked) selected - member else selected + member
+                                    if (synthIndex >= selected.size) synthIndex = 0
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { isChecked ->
+                                        selected = if (isChecked) selected + member else selected - member
+                                        if (synthIndex >= selected.size) synthIndex = 0
+                                    }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = model,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = provider.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (selected.size >= 2) {
+                    Text(
+                        text = strings.leadModelLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        selected.forEachIndexed { idx, m ->
+                            FilterChip(
+                                selected = idx == synthIndex,
+                                onClick = { synthIndex = idx },
+                                label = { Text(m.modelId.substringAfterLast('/'), maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(name, selected, synthIndex) },
+                enabled = name.isNotBlank() && selected.size >= 2,
+                modifier = Modifier.testTag("save_model_group_button")
+            ) {
+                Text(strings.save)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
+        }
+    )
 }
 
 @Composable

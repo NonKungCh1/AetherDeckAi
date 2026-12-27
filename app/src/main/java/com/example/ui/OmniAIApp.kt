@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -66,12 +68,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.ConversationEntity
+import com.example.data.local.ModelGroup
 import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.stringsFor
@@ -118,6 +122,9 @@ fun OmniAIApp(viewModel: OmniViewModel) {
     val providerTestStatus by viewModel.providerTestStatus.collectAsStateWithLifecycle()
     val mcpTestStatus by viewModel.mcpTestStatus.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
+    val authorizedFolderFiles by viewModel.authorizedFolderFiles.collectAsStateWithLifecycle()
+    val isImportingSkill by viewModel.isImportingSkill.collectAsStateWithLifecycle()
 
     val strings = remember(prefs.language) { stringsFor(prefs.language) }
     var currentTabRoute by rememberSaveable { mutableStateOf(OmniDestination.CHAT.route) }
@@ -129,6 +136,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(strings) {
@@ -143,6 +151,24 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                 }
             } else {
                 snackbarHostState.showSnackbar(msg)
+            }
+        }
+    }
+
+    LaunchedEffect(strings, context) {
+        viewModel.openUrlEvents.collect { url ->
+            val parsed = runCatching { Uri.parse(url) }.getOrNull()
+            val scheme = parsed?.scheme?.lowercase()
+            if (parsed != null && (scheme == "https" || scheme == "http") && !parsed.host.isNullOrBlank()) {
+                val launched = runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                }.isSuccess
+                if (!launched) {
+                    snackbarHostState.showSnackbar(strings.mcpNoBrowserError)
+                }
             }
         }
     }
@@ -422,11 +448,22 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                 ) {
                     OfflineBanner(isOnline = isOnline)
                     Box(modifier = Modifier.weight(1f)) {
+                                val isGroupSelected = prefs.selectedProviderId == ModelGroup.GROUP_PROVIDER_ID
+                                val selectedGroup = remember(prefs.modelGroups, prefs.selectedProviderId, prefs.selectedModelId) {
+                                    if (isGroupSelected) prefs.modelGroups.firstOrNull { it.id == prefs.selectedModelId } else null
+                                }
                                 val selectedProvider = remember(providers, prefs.selectedProviderId) {
                                     providers.firstOrNull { it.id == prefs.selectedProviderId } ?: providers.firstOrNull()
                                 }
-                                val hasActiveKey = remember(selectedProvider, configuredKeys) {
-                                    viewModel.hasKeyForProvider(selectedProvider)
+                                val hasActiveKey = remember(selectedProvider, selectedGroup, providers, configuredKeys) {
+                                    if (selectedGroup != null) {
+                                        selectedGroup.members.any { m ->
+                                            val p = providers.firstOrNull { it.id == m.providerId }
+                                            viewModel.hasKeyForProvider(p)
+                                        }
+                                    } else {
+                                        viewModel.hasKeyForProvider(selectedProvider)
+                                    }
                                 }
 
                                 when (currentTab) {
@@ -481,7 +518,23 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                             linuxInitialTab = 2
                                             setTab(OmniDestination.LINUX)
                                         },
-                                        onShowMessage = viewModel::emitMessage
+                                        onShowMessage = viewModel::emitMessage,
+                                        pendingAttachments = pendingAttachments,
+                                        authorizedFolderFileCount = authorizedFolderFiles.size,
+                                        onAttachUri = { uri ->
+                                            viewModel.addAttachmentUri(
+                                                uri = uri,
+                                                fromAuthorizedFolder = false,
+                                                addedPrefix = strings.attachmentAdded,
+                                                failedPrefix = strings.attachmentFailed
+                                            )
+                                        },
+                                        onRemoveAttachment = viewModel::removePendingAttachment,
+                                        onGrantFolderAccess = { uri ->
+                                            viewModel.setAuthorizedFolder(uri, strings.folderGrantedMsg)
+                                        },
+                                        onSaveModelGroup = viewModel::saveModelGroup,
+                                        onDeleteModelGroup = viewModel::deleteModelGroup
                                     )
 
                                     OmniDestination.TOOLS -> ExtensionsScreen(
@@ -499,7 +552,25 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         onSaveSkill = viewModel::saveSkill,
                                         onImportSkillMarkdown = viewModel::importSkillMarkdown,
                                         onDeleteSkill = viewModel::deleteSkill,
-                                        initialSection = toolsInitialSection
+                                        initialSection = toolsInitialSection,
+                                        onOpenMcpUrl = viewModel::openExternalUrl,
+                                        isImportingSkill = isImportingSkill,
+                                        onImportSkillUri = { uri, onDone ->
+                                            viewModel.importSkillFromUri(
+                                                uri = uri,
+                                                successPrefix = strings.skillImportedCount,
+                                                failedPrefix = strings.skillImportFailed,
+                                                onComplete = { ok -> if (ok) onDone() }
+                                            )
+                                        },
+                                        onImportSkillGithubUrl = { url, onDone ->
+                                            viewModel.importSkillFromGithubUrl(
+                                                url = url,
+                                                successPrefix = strings.skillImportedCount,
+                                                failedPrefix = strings.skillImportFailed,
+                                                onComplete = { ok -> if (ok) onDone() }
+                                            )
+                                        }
                                     )
 
                                     OmniDestination.LINUX -> LinuxWorkspaceScreen(
@@ -540,7 +611,14 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                             viewModel.syncNow(strings.syncSuccess, strings.syncFailed)
                                         },
                                         onAuthChanged = viewModel::refreshAuthUser,
-                                        onShowMessage = viewModel::emitMessage
+                                        onShowMessage = viewModel::emitMessage,
+                                        authorizedFolderFileCount = authorizedFolderFiles.size,
+                                        onGrantFolderAccess = { uri ->
+                                            viewModel.setAuthorizedFolder(uri, strings.folderGrantedMsg)
+                                        },
+                                        onRevokeFolderAccess = {
+                                            viewModel.revokeAuthorizedFolder(strings.folderRevokedMsg)
+                                        }
                                     )
                                 }
                     }

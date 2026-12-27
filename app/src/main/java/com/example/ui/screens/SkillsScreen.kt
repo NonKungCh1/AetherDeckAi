@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -26,10 +29,13 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileUpload
+import androidx.compose.material.icons.outlined.FolderZip
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -312,36 +319,181 @@ internal fun SkillItemCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SkillImportDialog(
+    isImporting: Boolean = false,
     onDismiss: () -> Unit,
-    onImport: (String) -> Unit
+    onImport: (String) -> Unit,
+    onImportUri: (Uri) -> Unit = {},
+    onImportGithubUrl: (String) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Paste, 1 = File/ZIP, 2 = GitHub
     var mdText by remember { mutableStateOf("") }
+    var githubUrl by remember { mutableStateOf("") }
+
+    val skillFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportUri(uri)
+        }
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isImporting) onDismiss() },
         title = { Text(strings.importMarkdown) },
         text = {
-            OutlinedTextField(
-                value = mdText,
-                onValueChange = { mdText = it },
-                placeholder = { Text(strings.importPasteHint) },
-                minLines = 6,
-                maxLines = 12,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        label = { Text(strings.importTabPaste, maxLines = 1) },
+                        modifier = Modifier.testTag("skill_import_tab_paste")
+                    )
+                    FilterChip(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        label = { Text(strings.importTabFileZip, maxLines = 1) },
+                        modifier = Modifier.testTag("skill_import_tab_file")
+                    )
+                    FilterChip(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        label = { Text(strings.importTabGithub, maxLines = 1) },
+                        modifier = Modifier.testTag("skill_import_tab_github")
+                    )
+                }
+
+                when (selectedTab) {
+                    0 -> {
+                        OutlinedTextField(
+                            value = mdText,
+                            onValueChange = { mdText = it },
+                            placeholder = { Text(strings.importPasteHint) },
+                            minLines = 5,
+                            maxLines = 10,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("skill_import_md_input")
+                        )
+                    }
+                    1 -> {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    Icons.Outlined.FolderZip,
+                                    contentDescription = null,
+                                    tint = TerminalEmerald,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Text(
+                                    text = strings.skillFileSupportedHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(
+                                    onClick = {
+                                        skillFileLauncher.launch(
+                                            arrayOf(
+                                                "text/*",
+                                                "application/json",
+                                                "application/zip",
+                                                "application/x-zip-compressed",
+                                                "application/octet-stream",
+                                                "*/*"
+                                            )
+                                        )
+                                    },
+                                    enabled = !isImporting,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("skill_import_pick_file_btn")
+                                ) {
+                                    if (isImporting) {
+                                        CircularProgressIndicator(
+                                            Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    } else {
+                                        Icon(Icons.Outlined.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.pickSkillFileBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        OutlinedTextField(
+                            value = githubUrl,
+                            onValueChange = { githubUrl = it },
+                            label = { Text(strings.githubUrlLabel) },
+                            placeholder = { Text(strings.githubUrlHint) },
+                            leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
+                            singleLine = true,
+                            enabled = !isImporting,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("skill_import_github_input")
+                        )
+                        Text(
+                            text = strings.githubUrlHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         },
         confirmButton = {
-            Button(
-                onClick = { onImport(mdText) },
-                enabled = mdText.isNotBlank()
-            ) {
-                Text(strings.installSkill)
+            when (selectedTab) {
+                0 -> Button(
+                    onClick = { onImport(mdText) },
+                    enabled = mdText.isNotBlank() && !isImporting
+                ) {
+                    Text(strings.installSkill)
+                }
+                2 -> Button(
+                    onClick = { onImportGithubUrl(githubUrl) },
+                    enabled = githubUrl.trim().startsWith("http") && !isImporting,
+                    modifier = Modifier.testTag("skill_import_github_submit")
+                ) {
+                    if (isImporting) {
+                        CircularProgressIndicator(
+                            Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(strings.importFetchBtn)
+                }
+                else -> Unit
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(strings.cancel) }
+            TextButton(onClick = onDismiss, enabled = !isImporting) { Text(strings.cancel) }
         }
     )
 }

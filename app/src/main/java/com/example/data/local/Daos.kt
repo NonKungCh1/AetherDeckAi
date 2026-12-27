@@ -110,6 +110,9 @@ interface SkillDao {
 
     @Query("DELETE FROM skills WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM skills WHERE isBuiltIn = 1")
+    suspend fun deleteBuiltIn()
 }
 
 @Dao

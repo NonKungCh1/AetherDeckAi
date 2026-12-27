@@ -1,0 +1,362 @@
+package com.example.data.local
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import android.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.util.UUID
+import java.util.zip.ZipInputStream
+
+enum class AttachmentKind { IMAGE, AUDIO, TEXT, PDF, BINARY }
+
+data class ChatAttachment(
+    val id: String = "att_${UUID.randomUUID().toString().replace("-", "").take(10)}",
+    val uriString: String,
+    val displayName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val kind: AttachmentKind,
+    val base64Data: String? = null,
+    val textContent: String? = null,
+    val fromAuthorizedFolder: Boolean = false
+)
+
+data class FolderFileEntry(
+    val uriString: String,
+    val displayName: String,
+    val mimeType: String,
+    val sizeBytes: Long
+)
+
+class AttachmentManager(private val context: Context) {
+
+    fun takePersistableTreePermission(treeUri: Uri): Boolean {
+        return runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    fun releaseTreePermission(treeUriString: String) {
+        if (treeUriString.isBlank()) return
+        runCatching {
+            context.contentResolver.releasePersistableUriPermission(
+                Uri.parse(treeUriString),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+    }
+
+    fun getFolderDisplayName(treeUriString: String): String {
+        if (treeUriString.isBlank()) return ""
+        return runCatching {
+            val uri = Uri.parse(treeUriString)
+            val docId = DocumentsContract.getTreeDocumentId(uri)
+            val lastPart = docId.substringAfterLast(':').substringAfterLast('/')
+            lastPart.ifBlank { docId }
+        }.getOrDefault("Folder")
+    }
+
+    suspend fun loadAttachment(
+        uri: Uri,
+        fromAuthorizedFolder: Boolean = false
+    ): Result<ChatAttachment> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cr = context.contentResolver
+            var name = "file"
+            var size = 0L
+            cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) name = c.getString(nameIdx)?.takeIf { it.isNotBlank() } ?: name
+                    if (sizeIdx >= 0 && !c.isNull(sizeIdx)) size = c.getLong(sizeIdx)
+                }
+            }
+            val rawMime = cr.getType(uri)?.trim().orEmpty()
+            val mime = rawMime.ifBlank { guessMimeFromName(name) }
+            val kind = classifyKind(mime, name)
+
+            when (kind) {
+                AttachmentKind.IMAGE -> {
+                    val encoded = encodeImageBase64(uri)
+                    ChatAttachment(
+                        uriString = uri.toString(),
+                        displayName = name,
+                        mimeType = "image/jpeg",
+                        sizeBytes = if (size > 0) size else (encoded?.length?.toLong() ?: 0L) * 3 / 4,
+                        kind = kind,
+                        base64Data = encoded,
+                        fromAuthorizedFolder = fromAuthorizedFolder
+                    )
+                }
+                AttachmentKind.AUDIO -> {
+                    val bytes = readCappedBytes(uri, MAX_AUDIO_BYTES)
+                    val encoded = if (bytes.isNotEmpty()) {
+                        Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    } else null
+                    ChatAttachment(
+                        uriString = uri.toString(),
+                        displayName = name,
+                        mimeType = if (mime.startsWith("audio/")) mime else "audio/mpeg",
+                        sizeBytes = if (size > 0) size else bytes.size.toLong(),
+                        kind = kind,
+                        base64Data = encoded,
+                        fromAuthorizedFolder = fromAuthorizedFolder
+                    )
+                }
+                AttachmentKind.PDF -> {
+                    val bytes = readCappedBytes(uri, MAX_PDF_BYTES)
+                    val encoded = if (bytes.isNotEmpty()) {
+                        Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    } else null
+                    ChatAttachment(
+                        uriString = uri.toString(),
+                        displayName = name,
+                        mimeType = "application/pdf",
+                        sizeBytes = if (size > 0) size else bytes.size.toLong(),
+                        kind = kind,
+                        base64Data = encoded,
+                        fromAuthorizedFolder = fromAuthorizedFolder
+                    )
+                }
+                AttachmentKind.TEXT -> {
+                    val bytes = readCappedBytes(uri, MAX_TEXT_BYTES)
+                    val text = bytes.toString(Charsets.UTF_8).take(MAX_TEXT_CHARS)
+                    ChatAttachment(
+                        uriString = uri.toString(),
+                        displayName = name,
+                        mimeType = mime,
+                        sizeBytes = if (size > 0) size else bytes.size.toLong(),
+                        kind = kind,
+                        textContent = text,
+                        fromAuthorizedFolder = fromAuthorizedFolder
+                    )
+                }
+                AttachmentKind.BINARY -> {
+                    val summary = if (name.lowercase().endsWith(".zip") || mime == "application/zip") {
+                        summarizeZipEntries(uri)
+                    } else null
+                    ChatAttachment(
+                        uriString = uri.toString(),
+                        displayName = name,
+                        mimeType = mime,
+                        sizeBytes = size,
+                        kind = kind,
+                        textContent = summary,
+                        fromAuthorizedFolder = fromAuthorizedFolder
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun listAuthorizedFolderFiles(
+        treeUriString: String,
+        maxFiles: Int = 60
+    ): List<FolderFileEntry> = withContext(Dispatchers.IO) {
+        if (treeUriString.isBlank()) return@withContext emptyList()
+        val treeUri = runCatching { Uri.parse(treeUriString) }.getOrNull() ?: return@withContext emptyList()
+        val results = mutableListOf<FolderFileEntry>()
+        runCatching {
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            scanDirectory(treeUri, rootDocId, depth = 0, maxDepth = 2, maxFiles = maxFiles, out = results)
+        }
+        results
+    }
+
+    private fun scanDirectory(
+        treeUri: Uri,
+        parentDocId: String,
+        depth: Int,
+        maxDepth: Int,
+        maxFiles: Int,
+        out: MutableList<FolderFileEntry>
+    ) {
+        if (depth > maxDepth || out.size >= maxFiles) return
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE
+        )
+        runCatching {
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { c ->
+                while (c.moveToNext() && out.size < maxFiles) {
+                    val docId = c.getString(0) ?: continue
+                    val name = c.getString(1) ?: continue
+                    val mime = c.getString(2) ?: "application/octet-stream"
+                    val size = if (!c.isNull(3)) c.getLong(3) else 0L
+                    if (name.startsWith(".")) continue
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        scanDirectory(treeUri, docId, depth + 1, maxDepth, maxFiles, out)
+                    } else {
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        out.add(
+                            FolderFileEntry(
+                                uriString = docUri.toString(),
+                                displayName = name,
+                                mimeType = mime,
+                                sizeBytes = size
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun findMatchingFolderContext(
+        treeUriString: String,
+        userPrompt: String
+    ): Pair<List<FolderFileEntry>, List<ChatAttachment>> = withContext(Dispatchers.IO) {
+        if (treeUriString.isBlank()) return@withContext emptyList<FolderFileEntry>() to emptyList()
+        val entries = listAuthorizedFolderFiles(treeUriString, maxFiles = 60)
+        if (entries.isEmpty()) return@withContext entries to emptyList()
+        val lowerPrompt = userPrompt.lowercase()
+        val matched = entries.filter { entry ->
+            val fname = entry.displayName.lowercase()
+            fname.length >= 3 && lowerPrompt.contains(fname)
+        }.take(2)
+
+        val loaded = matched.mapNotNull { entry ->
+            val kind = classifyKind(entry.mimeType, entry.displayName)
+            if (kind == AttachmentKind.TEXT || kind == AttachmentKind.BINARY) {
+                loadAttachment(Uri.parse(entry.uriString), fromAuthorizedFolder = true).getOrNull()
+            } else {
+                null
+            }
+        }
+        entries to loaded
+    }
+
+    private fun readCappedBytes(uri: Uri, maxBytes: Int): ByteArray {
+        return context.contentResolver.openInputStream(uri)?.use { input ->
+            readStreamCapped(input, maxBytes)
+        } ?: ByteArray(0)
+    }
+
+    private fun readStreamCapped(input: InputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (total < maxBytes) {
+            val read = input.read(buf, 0, minOf(buf.size, maxBytes - total))
+            if (read <= 0) break
+            out.write(buf, 0, read)
+            total += read
+        }
+        return out.toByteArray()
+    }
+
+    private fun encodeImageBase64(uri: Uri): String? {
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            }
+            var sampleSize = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > MAX_IMAGE_DIM) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, decodeOpts)
+            } ?: return null
+            val baos = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+            bitmap.recycle()
+            Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        }.getOrNull()
+    }
+
+    private fun summarizeZipEntries(uri: Uri): String? {
+        return runCatching {
+            val names = mutableListOf<String>()
+            context.contentResolver.openInputStream(uri)?.use { raw ->
+                ZipInputStream(raw).use { zis ->
+                    while (names.size < 40) {
+                        val entry = zis.nextEntry ?: break
+                        if (!entry.isDirectory && !entry.name.startsWith("__MACOSX")) {
+                            names.add(entry.name)
+                        }
+                        zis.closeEntry()
+                    }
+                }
+            }
+            if (names.isEmpty()) null
+            else "ZIP archive contents (${names.size} files shown):\n" + names.joinToString("\n") { "- $it" }
+        }.getOrNull()
+    }
+
+    companion object {
+        private const val MAX_IMAGE_DIM = 1280
+        private const val MAX_AUDIO_BYTES = 8 * 1024 * 1024 // 8 MB
+        private const val MAX_PDF_BYTES = 8 * 1024 * 1024   // 8 MB
+        private const val MAX_TEXT_BYTES = 128 * 1024       // 128 KB
+        private const val MAX_TEXT_CHARS = 30_000
+
+        fun formatSize(bytes: Long): String = when {
+            bytes <= 0 -> ""
+            bytes < 1024 -> "${bytes} B"
+            bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+            else -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+        }
+
+        fun guessMimeFromName(name: String): String {
+            val ext = name.substringAfterLast('.', "").lowercase()
+            return when (ext) {
+                "jpg", "jpeg" -> "image/jpeg"
+                "png" -> "image/png"
+                "webp" -> "image/webp"
+                "gif" -> "image/gif"
+                "mp3" -> "audio/mpeg"
+                "wav" -> "audio/wav"
+                "m4a" -> "audio/mp4"
+                "ogg" -> "audio/ogg"
+                "flac" -> "audio/flac"
+                "aac" -> "audio/aac"
+                "pdf" -> "application/pdf"
+                "md", "markdown" -> "text/markdown"
+                "txt", "log" -> "text/plain"
+                "json" -> "application/json"
+                "csv" -> "text/csv"
+                "html", "htm" -> "text/html"
+                "xml" -> "application/xml"
+                "yaml", "yml" -> "application/yaml"
+                "zip" -> "application/zip"
+                "kt", "java", "py", "js", "ts", "tsx", "jsx", "rs", "go", "c", "cpp", "h", "sh", "sql", "css" -> "text/plain"
+                else -> "application/octet-stream"
+            }
+        }
+
+        fun classifyKind(mime: String, name: String): AttachmentKind {
+            val m = mime.lowercase()
+            val ext = name.substringAfterLast('.', "").lowercase()
+            val textExts = setOf(
+                "txt", "md", "markdown", "json", "csv", "html", "htm", "xml", "yaml", "yml",
+                "log", "ini", "toml", "env", "properties", "gradle", "kts",
+                "kt", "java", "py", "js", "ts", "tsx", "jsx", "rs", "go", "c", "cpp", "h", "cs", "php", "rb", "sh", "sql", "css"
+            )
+            return when {
+                m.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp") -> AttachmentKind.IMAGE
+                m.startsWith("audio/") || ext in setOf("mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "amr") -> AttachmentKind.AUDIO
+                m == "application/pdf" || ext == "pdf" -> AttachmentKind.PDF
+                m.startsWith("text/") || m in setOf("application/json", "application/xml", "application/yaml", "application/javascript") || ext in textExts -> AttachmentKind.TEXT
+                else -> AttachmentKind.BINARY
+            }
+        }
+    }
+}

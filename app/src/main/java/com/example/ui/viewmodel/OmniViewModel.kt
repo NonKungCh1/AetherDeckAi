@@ -1,16 +1,24 @@
 package com.example.ui.viewmodel
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.AttachmentManager
+import com.example.data.local.ChatAttachment
 import com.example.data.local.ConversationEntity
+import com.example.data.local.FolderFileEntry
 import com.example.data.local.LinuxLogEntity
 import com.example.data.local.McpServerEntity
 import com.example.data.local.MessageEntity
+import com.example.data.local.ModelGroup
+import com.example.data.local.ModelGroupMember
 import com.example.data.local.OmniPrefs
 import com.example.data.local.ProviderConfigEntity
 import com.example.data.local.SecureKeyVault
 import com.example.data.local.SkillEntity
+import com.example.data.remote.ImportedSkillDraft
 import com.example.data.remote.McpClient
+import com.example.data.remote.McpDiscoverResult
 import com.example.data.remote.VirtualFile
 import com.example.di.AppContainer
 import com.example.i18n.AppLanguage
@@ -21,6 +29,9 @@ import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -41,6 +52,7 @@ sealed interface TestStatus {
     data object Idle : TestStatus
     data object Testing : TestStatus
     data class Success(val message: String) : TestStatus
+    data class AuthRequired(val authUrl: String, val message: String) : TestStatus
     data class Error(val message: String) : TestStatus
 }
 
@@ -103,8 +115,27 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
     private val _currentUser = MutableStateFlow<FirebaseUser?>(Firebase.auth.currentUser)
     val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
 
+    private val _pendingAttachments = MutableStateFlow<List<ChatAttachment>>(emptyList())
+    val pendingAttachments: StateFlow<List<ChatAttachment>> = _pendingAttachments.asStateFlow()
+
+    private val _authorizedFolderFiles = MutableStateFlow<List<FolderFileEntry>>(emptyList())
+    val authorizedFolderFiles: StateFlow<List<FolderFileEntry>> = _authorizedFolderFiles.asStateFlow()
+
+    private val _isImportingSkill = MutableStateFlow(false)
+    val isImportingSkill: StateFlow<Boolean> = _isImportingSkill.asStateFlow()
+
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
+
+    private val _openUrlEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val openUrlEvents: SharedFlow<String> = _openUrlEvents.asSharedFlow()
+
+    fun openExternalUrl(url: String) {
+        val clean = url.trim()
+        if (McpClient.isSafeWebUrl(clean)) {
+            _openUrlEvents.tryEmit(clean)
+        }
+    }
 
     private var streamJob: Job? = null
 
@@ -123,6 +154,10 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 if (configured != null) {
                     container.preferences.setSelectedModel(configured.id, configured.defaultModel)
                 }
+            }
+            if (p.authorizedFolderUri.isNotBlank()) {
+                _authorizedFolderFiles.value = container.attachmentManager
+                    .listAuthorizedFolderFiles(p.authorizedFolderUri)
             }
         }
     }
@@ -175,11 +210,114 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         return container.keyVault.hasSecret(SecureKeyVault.providerSlot(provider.id))
     }
 
+    fun addAttachmentUri(
+        uri: Uri,
+        fromAuthorizedFolder: Boolean = false,
+        addedPrefix: String = "Attached",
+        failedPrefix: String = "Failed"
+    ) {
+        viewModelScope.launch {
+            val res = container.attachmentManager.loadAttachment(uri, fromAuthorizedFolder)
+            res.fold(
+                onSuccess = { att ->
+                    _pendingAttachments.value = (_pendingAttachments.value + att).takeLast(6)
+                    _events.tryEmit("$addedPrefix: ${att.displayName}")
+                },
+                onFailure = { e ->
+                    _events.tryEmit("$failedPrefix: ${e.localizedMessage ?: "error"}")
+                }
+            )
+        }
+    }
+
+    fun removePendingAttachment(id: String) {
+        _pendingAttachments.value = _pendingAttachments.value.filterNot { it.id == id }
+    }
+
+    fun clearPendingAttachments() {
+        _pendingAttachments.value = emptyList()
+    }
+
+    fun setAuthorizedFolder(treeUri: Uri, grantedMsg: String) {
+        viewModelScope.launch {
+            container.attachmentManager.takePersistableTreePermission(treeUri)
+            val uriStr = treeUri.toString()
+            val name = container.attachmentManager.getFolderDisplayName(uriStr)
+            container.preferences.setAuthorizedFolder(uriStr, name)
+            _authorizedFolderFiles.value = container.attachmentManager.listAuthorizedFolderFiles(uriStr)
+            _events.tryEmit("$grantedMsg: $name")
+        }
+    }
+
+    fun revokeAuthorizedFolder(revokedMsg: String) {
+        viewModelScope.launch {
+            val currentUri = prefs.value.authorizedFolderUri
+            container.attachmentManager.releaseTreePermission(currentUri)
+            container.preferences.setAuthorizedFolder("", "")
+            _authorizedFolderFiles.value = emptyList()
+            _events.tryEmit(revokedMsg)
+        }
+    }
+
+    // --- Multi-Model AI Groups ---
+    fun saveModelGroup(
+        id: String?,
+        name: String,
+        members: List<ModelGroupMember>,
+        synthesizerIndex: Int
+    ) {
+        val cleanName = name.trim().ifBlank { "AI Group" }.take(60)
+        if (members.isEmpty()) return
+        val safeSynthIdx = synthesizerIndex.coerceIn(0, members.lastIndex)
+        val groupId = id ?: "grp_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+        val updatedGroup = ModelGroup(
+            id = groupId,
+            name = cleanName,
+            members = members.distinct(),
+            synthesizerIndex = safeSynthIdx
+        )
+        viewModelScope.launch {
+            val current = prefs.value.modelGroups
+            val next = if (current.any { it.id == groupId }) {
+                current.map { if (it.id == groupId) updatedGroup else it }
+            } else {
+                current + updatedGroup
+            }
+            container.preferences.setModelGroups(next)
+            container.preferences.setSelectedModel(ModelGroup.GROUP_PROVIDER_ID, groupId)
+        }
+    }
+
+    fun deleteModelGroup(groupId: String) {
+        viewModelScope.launch {
+            val next = prefs.value.modelGroups.filterNot { it.id == groupId }
+            container.preferences.setModelGroups(next)
+            if (prefs.value.selectedProviderId == ModelGroup.GROUP_PROVIDER_ID && prefs.value.selectedModelId == groupId) {
+                val fallback = providers.value.firstOrNull { hasKeyForProvider(it) } ?: providers.value.firstOrNull()
+                if (fallback != null) {
+                    container.preferences.setSelectedModel(fallback.id, fallback.defaultModel)
+                }
+            }
+        }
+    }
+
     fun sendMessage(rawPrompt: String, missingKeyMsg: String): Boolean {
-        val prompt = rawPrompt.trim()
+        val attachmentsSnapshot = _pendingAttachments.value
+        val prompt = rawPrompt.trim().ifBlank {
+            if (attachmentsSnapshot.isNotEmpty()) {
+                attachmentsSnapshot.joinToString(", ") { it.displayName }.let { "Analyze: $it" }
+            } else ""
+        }
         if (prompt.isEmpty() || _isStreaming.value) return false
 
         val currentPrefs = prefs.value
+        if (currentPrefs.selectedProviderId == ModelGroup.GROUP_PROVIDER_ID) {
+            val group = currentPrefs.modelGroups.firstOrNull { it.id == currentPrefs.selectedModelId }
+            if (group != null) {
+                return sendGroupMessage(group, prompt, attachmentsSnapshot, missingKeyMsg)
+            }
+        }
+
         val provider = providers.value.firstOrNull { it.id == currentPrefs.selectedProviderId }
             ?: providers.value.firstOrNull()
         if (provider == null) return false
@@ -190,8 +328,20 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             return false
         }
 
-        // Clear draft only after validation passes and sending is committed
+        // Clear draft & pending attachments only after validation passes and sending is committed
         currentDraft = ""
+        _pendingAttachments.value = emptyList()
+
+        val displayPrompt = if (attachmentsSnapshot.isEmpty()) {
+            prompt
+        } else {
+            val summary = attachmentsSnapshot.joinToString("\n") { att ->
+                val sz = AttachmentManager.formatSize(att.sizeBytes)
+                val szPart = if (sz.isNotEmpty()) ", $sz" else ""
+                "📎 ${att.displayName} (${att.mimeType}$szPart)"
+            }
+            "$prompt\n\n$summary"
+        }
 
         val modelId = currentPrefs.selectedModelId.ifBlank { provider.defaultModel }
         streamJob?.cancel()
@@ -205,7 +355,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 id = "msg_${UUID.randomUUID().toString().replace("-", "").take(16)}",
                 conversationId = convId,
                 role = "user",
-                content = prompt,
+                content = displayPrompt,
                 createdAt = now
             )
 
@@ -243,7 +393,16 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             try {
                 val history = container.database.messageDao().getForConversationOnce(convId)
                     .filter { it.id != assistantMsgId }
-                val systemPrompt = buildSystemPrompt()
+                val (folderEntries, matchedFolderAttachments) = if (currentPrefs.authorizedFolderUri.isNotBlank()) {
+                    container.attachmentManager.findMatchingFolderContext(currentPrefs.authorizedFolderUri, prompt)
+                } else {
+                    emptyList<FolderFileEntry>() to emptyList()
+                }
+                if (folderEntries.isNotEmpty() || currentPrefs.authorizedFolderUri.isNotBlank()) {
+                    _authorizedFolderFiles.value = folderEntries
+                }
+                val combinedAttachments = attachmentsSnapshot + matchedFolderAttachments
+                val systemPrompt = buildSystemPrompt(folderEntries, currentPrefs.authorizedFolderName)
 
                 val result = container.aiClient.streamChat(
                     provider = provider,
@@ -251,6 +410,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     apiKey = apiKey,
                     history = history,
                     systemPrompt = systemPrompt,
+                    attachments = combinedAttachments,
                     onDelta = { partial ->
                         viewModelScope.launch {
                             writeMutex.withLock {
@@ -314,7 +474,201 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         return true
     }
 
-    private fun buildSystemPrompt(): String {
+    private fun sendGroupMessage(
+        group: ModelGroup,
+        prompt: String,
+        attachmentsSnapshot: List<ChatAttachment>,
+        missingKeyMsg: String
+    ): Boolean {
+        val allProviders = providers.value
+        val runnableMembers = group.members.mapNotNull { member ->
+            val p = allProviders.firstOrNull { it.id == member.providerId } ?: return@mapNotNull null
+            val key = container.keyVault.getSecret(SecureKeyVault.providerSlot(p.id))
+            if (p.requiresApiKey && key.isNullOrBlank()) null
+            else Triple(p, member.modelId, key)
+        }
+        if (runnableMembers.isEmpty()) {
+            _events.tryEmit(missingKeyMsg)
+            return false
+        }
+
+        currentDraft = ""
+        _pendingAttachments.value = emptyList()
+
+        val displayPrompt = if (attachmentsSnapshot.isEmpty()) {
+            prompt
+        } else {
+            val summary = attachmentsSnapshot.joinToString("\n") { att ->
+                val sz = AttachmentManager.formatSize(att.sizeBytes)
+                val szPart = if (sz.isNotEmpty()) ", $sz" else ""
+                "📎 ${att.displayName} (${att.mimeType}$szPart)"
+            }
+            "$prompt\n\n$summary"
+        }
+
+        val currentPrefs = prefs.value
+        streamJob?.cancel()
+        streamJob = viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val convId = _activeConversationId.value ?: "conv_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val existingConv = container.database.conversationDao().getById(convId)
+            val title = existingConv?.title ?: "[${group.name}] ${prompt.take(32).replace("\n", " ")}"
+
+            val userMsg = MessageEntity(
+                id = "msg_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                conversationId = convId,
+                role = "user",
+                content = displayPrompt,
+                createdAt = now
+            )
+            val assistantMsgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val initialPlaceholder = "👥 **${group.name}** (${runnableMembers.size} models)\n\n" +
+                runnableMembers.joinToString("\n") { (_, mId, _) -> "- ⏳ `${mId.substringAfterLast('/')}`..." }
+
+            container.database.conversationDao().upsert(
+                ConversationEntity(
+                    id = convId,
+                    title = title,
+                    providerId = ModelGroup.GROUP_PROVIDER_ID,
+                    modelId = group.id,
+                    isPinned = existingConv?.isPinned ?: false,
+                    lastPreview = prompt.take(120),
+                    messageCount = (existingConv?.messageCount ?: 0) + 2,
+                    syncPending = true,
+                    createdAt = existingConv?.createdAt ?: now,
+                    updatedAt = now
+                )
+            )
+            container.database.messageDao().upsert(userMsg)
+            container.database.messageDao().upsert(
+                MessageEntity(
+                    id = assistantMsgId,
+                    conversationId = convId,
+                    role = "assistant",
+                    content = initialPlaceholder,
+                    createdAt = now + 1
+                )
+            )
+            _activeConversationId.value = convId
+            _isStreaming.value = true
+
+            try {
+                val history = container.database.messageDao().getForConversationOnce(convId)
+                    .filter { it.id != assistantMsgId }
+                val (folderEntries, matchedFolderAttachments) = if (currentPrefs.authorizedFolderUri.isNotBlank()) {
+                    container.attachmentManager.findMatchingFolderContext(currentPrefs.authorizedFolderUri, prompt)
+                } else {
+                    emptyList<FolderFileEntry>() to emptyList()
+                }
+                val combinedAttachments = attachmentsSnapshot + matchedFolderAttachments
+                val systemPrompt = buildSystemPrompt(folderEntries, currentPrefs.authorizedFolderName)
+
+                val results = coroutineScope {
+                    runnableMembers.map { (p, mId, key) ->
+                        async {
+                            val res = container.aiClient.streamChat(
+                                provider = p,
+                                modelId = mId,
+                                apiKey = key,
+                                history = history,
+                                systemPrompt = systemPrompt,
+                                attachments = combinedAttachments,
+                                onDelta = {}
+                            )
+                            Triple(p, mId, res)
+                        }
+                    }.awaitAll()
+                }
+
+                val builder = StringBuilder()
+                builder.appendLine("👥 **${group.name}** (${results.size} models)")
+                val successfulDrafts = mutableListOf<Pair<String, String>>()
+                results.forEach { (p, mId, res) ->
+                    val label = "${p.name} • ${res.resolvedModelId ?: mId}"
+                    builder.appendLine("\n### $label")
+                    if (res.errorMessage != null && res.fullText.isBlank()) {
+                        builder.appendLine("⚠️ ${res.errorMessage}")
+                    } else {
+                        val txt = res.fullText.ifBlank { "(empty)" }
+                        builder.appendLine(txt)
+                        if (res.fullText.isNotBlank()) {
+                            successfulDrafts.add(label to res.fullText)
+                        }
+                    }
+                }
+                container.database.messageDao().updateContent(assistantMsgId, builder.toString())
+
+                // Stage 2: Synthesizer summary when 2+ models responded
+                if (successfulDrafts.size >= 2) {
+                    val leadSpec = group.leadMember
+                    val synthMember = runnableMembers.firstOrNull { (p, mId, _) ->
+                        p.id == leadSpec?.providerId && mId == leadSpec.modelId
+                    } ?: runnableMembers.first()
+                    val (synthProvider, synthModel, synthKey) = synthMember
+
+                    val synthPrompt = buildString {
+                        appendLine("The user asked: $prompt")
+                        appendLine("\nHere are independent answers from ${successfulDrafts.size} AI models:")
+                        successfulDrafts.forEach { (label, ans) ->
+                            appendLine("\n--- $label ---\n$ans")
+                        }
+                        appendLine("\nSynthesize the best, most accurate, unified final answer in the user's language. Highlight agreement and resolve any differences concisely.")
+                    }
+                    val synthRes = container.aiClient.streamChat(
+                        provider = synthProvider,
+                        modelId = synthModel,
+                        apiKey = synthKey,
+                        history = listOf(
+                            MessageEntity(
+                                id = "synth_req",
+                                conversationId = convId,
+                                role = "user",
+                                content = synthPrompt
+                            )
+                        ),
+                        systemPrompt = "You are the lead synthesizer combining answers from multiple AI models.",
+                        onDelta = {}
+                    )
+                    if (synthRes.fullText.isNotBlank()) {
+                        builder.appendLine("\n---\n### ✨ Combined Conclusion (${synthRes.resolvedModelId ?: synthModel})")
+                        builder.appendLine(synthRes.fullText)
+                    }
+                }
+
+                val finalContent = builder.toString()
+                container.database.messageDao().updateContent(assistantMsgId, finalContent)
+                container.database.conversationDao().upsert(
+                    ConversationEntity(
+                        id = convId,
+                        title = title,
+                        providerId = ModelGroup.GROUP_PROVIDER_ID,
+                        modelId = group.id,
+                        isPinned = existingConv?.isPinned ?: false,
+                        lastPreview = finalContent.take(140).replace("\n", " "),
+                        messageCount = history.size + 1,
+                        syncPending = true,
+                        createdAt = existingConv?.createdAt ?: now,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                container.database.messageDao().updateContent(
+                    assistantMsgId,
+                    "⚠️ ${e.localizedMessage ?: "Group request failed"}"
+                )
+            } finally {
+                _isStreaming.value = false
+            }
+        }
+        return true
+    }
+
+    private fun buildSystemPrompt(
+        folderEntries: List<FolderFileEntry> = emptyList(),
+        folderName: String = ""
+    ): String {
         val activeSkills = skills.value.filter { it.isInstalled && it.isEnabled }
         val activeMcps = mcpServers.value.filter { it.isEnabled }
         return buildString {
@@ -331,6 +685,14 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     val tools = McpClient.decodeToolsJson(m.discoveredToolsJson)
                     val toolList = if (tools.isNotEmpty()) tools.take(8).joinToString { it.name } else "endpoint ready"
                     appendLine("- ${m.name} (${m.presetType}): $toolList")
+                }
+            }
+            if (folderEntries.isNotEmpty()) {
+                val label = folderName.ifBlank { "Authorized Folder" }
+                appendLine("\n### Authorized Device Folder: $label")
+                appendLine("You ONLY have permission to inspect files inside this approved folder (listed below). If the user asks about files outside this folder, politely tell them you need their explicit permission first.")
+                folderEntries.take(40).forEach { f ->
+                    appendLine("- ${f.displayName} (${f.mimeType}, ${AttachmentManager.formatSize(f.sizeBytes)})")
                 }
             }
         }.trim()
@@ -512,7 +874,12 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 )
             )
             if (authToken != null) {
-                container.keyVault.setSecret(SecureKeyVault.mcpSlot(cleanId), authToken)
+                val slot = SecureKeyVault.mcpSlot(cleanId)
+                if (authToken.isBlank()) {
+                    container.keyVault.removeSecret(slot)
+                } else {
+                    container.keyVault.setSecret(slot, authToken)
+                }
             }
         }
     }
@@ -542,22 +909,35 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             _mcpTestStatus.value = _mcpTestStatus.value + (server.id to TestStatus.Testing)
             val token = container.keyVault.getSecret(SecureKeyVault.mcpSlot(server.id))
-            val res = container.mcpClient.discoverTools(server.endpointUrl, token)
-            res.fold(
-                onSuccess = { tools ->
+            when (val res = container.mcpClient.discoverTools(server.endpointUrl, token, server.presetType)) {
+                is McpDiscoverResult.Success -> {
                     container.database.mcpDao().upsert(
                         server.copy(
                             status = "connected",
                             isEnabled = true,
-                            discoveredToolsJson = McpClient.encodeToolsJson(tools),
+                            discoveredToolsJson = McpClient.encodeToolsJson(res.tools),
                             lastTestedAt = System.currentTimeMillis(),
                             updatedAt = System.currentTimeMillis()
                         )
                     )
                     _mcpTestStatus.value = _mcpTestStatus.value +
-                        (server.id to TestStatus.Success("${tools.size} tools"))
-                },
-                onFailure = { e ->
+                        (server.id to TestStatus.Success("${res.tools.size} tools"))
+                }
+                is McpDiscoverResult.AuthRequired -> {
+                    container.database.mcpDao().upsert(
+                        server.copy(
+                            status = "auth_required",
+                            lastTestedAt = System.currentTimeMillis(),
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    )
+                    _mcpTestStatus.value = _mcpTestStatus.value +
+                        (server.id to TestStatus.AuthRequired(res.authUrl, res.message))
+                    if (McpClient.isSafeWebUrl(res.authUrl)) {
+                        _openUrlEvents.tryEmit(res.authUrl)
+                    }
+                }
+                is McpDiscoverResult.Error -> {
                     container.database.mcpDao().upsert(
                         server.copy(
                             status = "error",
@@ -566,9 +946,9 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                         )
                     )
                     _mcpTestStatus.value = _mcpTestStatus.value +
-                        (server.id to TestStatus.Error(e.localizedMessage ?: "Failed"))
+                        (server.id to TestStatus.Error(res.message))
                 }
-            )
+            }
         }
     }
 
@@ -620,6 +1000,82 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             instructions = trimmed,
             tagsCsv = "markdown,imported"
         )
+    }
+
+    private suspend fun persistImportedDrafts(drafts: List<ImportedSkillDraft>) {
+        val now = System.currentTimeMillis()
+        drafts.forEach { d ->
+            val cleanId = "skill_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+            container.database.skillDao().upsert(
+                SkillEntity(
+                    id = cleanId,
+                    name = d.name.trim().ifBlank { "Imported Skill" }.take(100),
+                    description = d.description.trim().take(500),
+                    category = d.category.trim().ifBlank { "Imported" }.take(50),
+                    systemInstructions = d.instructions.trim().take(8000),
+                    tagsCsv = d.tagsCsv.trim(),
+                    isInstalled = true,
+                    isEnabled = true,
+                    isBuiltIn = false,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        }
+    }
+
+    fun importSkillFromUri(
+        uri: Uri,
+        successPrefix: String,
+        failedPrefix: String,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isImportingSkill.value = true
+            try {
+                val res = container.skillImporter.importFromUri(uri)
+                res.fold(
+                    onSuccess = { drafts ->
+                        persistImportedDrafts(drafts)
+                        _events.tryEmit("$successPrefix: ${drafts.size}")
+                        onComplete(true)
+                    },
+                    onFailure = { e ->
+                        _events.tryEmit("$failedPrefix: ${e.localizedMessage ?: "error"}")
+                        onComplete(false)
+                    }
+                )
+            } finally {
+                _isImportingSkill.value = false
+            }
+        }
+    }
+
+    fun importSkillFromGithubUrl(
+        url: String,
+        successPrefix: String,
+        failedPrefix: String,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isImportingSkill.value = true
+            try {
+                val res = container.skillImporter.importFromGithubUrl(url)
+                res.fold(
+                    onSuccess = { drafts ->
+                        persistImportedDrafts(drafts)
+                        _events.tryEmit("$successPrefix: ${drafts.size}")
+                        onComplete(true)
+                    },
+                    onFailure = { e ->
+                        _events.tryEmit("$failedPrefix: ${e.localizedMessage ?: "error"}")
+                        onComplete(false)
+                    }
+                )
+            } finally {
+                _isImportingSkill.value = false
+            }
+        }
     }
 
     fun toggleSkillEnabled(skill: SkillEntity) {
