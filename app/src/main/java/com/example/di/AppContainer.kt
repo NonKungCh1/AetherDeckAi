@@ -23,7 +23,7 @@ class AppContainer(context: Context) {
     val notificationHelper: AppNotificationHelper = AppNotificationHelper(appContext)
     val aiClient: AiClient = AiClient()
     val mcpClient: McpClient = McpClient()
-    val linuxEngine: LinuxWorkspaceEngine = LinuxWorkspaceEngine()
+    val linuxEngine: LinuxWorkspaceEngine = LinuxWorkspaceEngine(appContext)
     val attachmentManager: AttachmentManager = AttachmentManager(appContext)
     val skillImporter: SkillImporter = SkillImporter(appContext)
     val appUpdateManager: AppUpdateManager = AppUpdateManager(appContext)

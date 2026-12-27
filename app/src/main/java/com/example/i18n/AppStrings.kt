@@ -440,7 +440,7 @@ object ThaiStrings : OmniStrings {
     override val mcpOpenConnectPage = "เปิดหน้าเชื่อมต่อ"
     override val mcpConnectButton = "เชื่อมต่อ"
     override val mcpTokenOptionalHint = "ไม่บังคับ — เว้นว่างได้สำหรับ MCP ที่ไม่ต้องใช้ API Key หรือเชื่อมผ่านเว็บ"
-    override val mcpAutoOpenAuthHint = "กำลังเปิดหน้าเชื่อมต่อในเบราว์เซอร์..."
+    override val mcpAutoOpenAuthHint = "ต้องใช้ Token หรือกดปุ่มด้านล่างเพื่อสร้างคีย์แล้วนำมาวาง"
     override val mcpNoBrowserError = "ไม่พบแอปเบราว์เซอร์สำหรับเปิดลิงก์นี้"
 
     override val skillsTitle = "คลังสกิล AI"
@@ -528,7 +528,7 @@ object ThaiStrings : OmniStrings {
     override val themeLight = "โหมดสว่าง"
     override val themeSystem = "ตามระบบ"
     override val aboutDesc = "แอปแชท AI แบบ Multi-Provider BYOK พร้อม MCP, ระบบสกิล, Linux Workspace และโหมดออฟไลน์ในเครื่อง"
-    override val versionLabel = "เวอร์ชัน 1.9.0-bata"
+    override val versionLabel = "เวอร์ชัน 2.0.0-bata"
     override val securitySummaryTitle = "ความปลอดภัยและข้อมูลส่วนตัว"
     override val securitySummaryBody = "API Keys และ Token ทั้งหมดถูกเข้ารหัสด้วย Android Keystore บนเครื่องเท่านั้น และหน้าต่าง Preview ปิดการเข้าถึงไฟล์ระบบและสคริปต์ภายนอก"
 
@@ -768,7 +768,7 @@ object EnglishStrings : OmniStrings {
     override val mcpOpenConnectPage = "Open Connect Page"
     override val mcpConnectButton = "Connect"
     override val mcpTokenOptionalHint = "Optional — leave blank for keyless or browser-auth MCP servers"
-    override val mcpAutoOpenAuthHint = "Opening connect page in browser..."
+    override val mcpAutoOpenAuthHint = "Token required — open the token page below or paste your token"
     override val mcpNoBrowserError = "No browser app found to open this link"
 
     override val skillsTitle = "AI Skills Library"
@@ -856,7 +856,7 @@ object EnglishStrings : OmniStrings {
     override val themeLight = "Light"
     override val themeSystem = "System"
     override val aboutDesc = "Multi-provider BYOK AI chat studio featuring MCP connections, installable skills, Linux Workspace, and offline-first storage."
-    override val versionLabel = "Version 1.9.0-bata"
+    override val versionLabel = "Version 2.0.0-bata"
     override val securitySummaryTitle = "Privacy & Safeguards"
     override val securitySummaryBody = "All API keys and tokens are encrypted with Android Keystore on-device only. HTML Preview runs sandboxed with file and script restrictions."
 

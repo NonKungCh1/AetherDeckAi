@@ -11,14 +11,14 @@ window.AETHERDECK_CONFIG = {
   appName: "AetherDeckAi",
   creatorName: "NonKungCh",
   githubRepo: "",
-  currentVersion: "1.9.0-bata",
+  currentVersion: "2.0.0-bata",
   releaseDate: "2026-12-27",
   androidMinSdk: "Android 7.0+ (API 24)",
-  apkFileName: "AetherDeckAi-1.9.0-bata.apk",
+  apkFileName: "AetherDeckAi-2.0.0-bata.apk",
   // Optional SHA-256 generated from the current local build; live GitHub Releases override this automatically.
-  fallbackApkSha256: "f06d3d77e3006cbe0b4417e27c4854c5344098d61758b8cd0bb1235d53bc82ac",
+  fallbackApkSha256: "e3dc0e92983986b2a0d24adc13100e057dee3d556439901feeb861ac88203e9a",
   // Relative path used only if you host an APK directly inside docs/downloads/
-  localApkPath: "./downloads/AetherDeckAi-1.9.0-bata.apk",
+  localApkPath: "./downloads/AetherDeckAi-2.0.0-bata.apk",
   highlights: [
     "Multi-Provider AI (OpenAI, Gemini, DeepSeek, Grok, Qwen, Kimi, Opencode, Antigravity, Ollama)",
     "Multi-Model Group Thinking & Synthesizer",

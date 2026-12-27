@@ -86,7 +86,7 @@ class McpClient {
                         "clientInfo",
                         JSONObject()
                             .put("name", "AetherDeckAi")
-                            .put("version", "1.9.0-bata")
+                            .put("version", "2.0.0-bata")
                     )
                 val initResp = sendJsonRpc(
                     url = url,
@@ -194,32 +194,36 @@ class McpClient {
         wwwAuthenticate: String?,
         responseBody: String
     ): String {
-        // 1. Direct URL inside JSON response
-        extractAuthUrlFromJson(responseBody)?.let { return it }
+        // 1. Direct parameterized URL inside JSON response (must contain client_id if OAuth authorize endpoint)
+        extractAuthUrlFromJson(responseBody)?.takeIf { isUsableConnectUrl(it) }?.let { return it }
 
-        // 2. Direct authorization_uri / auth_uri inside WWW-Authenticate header
+        // 2. Direct authorization_uri / auth_uri inside WWW-Authenticate header (only if parameterized)
         if (!wwwAuthenticate.isNullOrBlank()) {
             val directAuth = Regex("""(?:authorization_uri|auth_uri|authorization_url)=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
                 .find(wwwAuthenticate)?.groupValues?.getOrNull(1)
-            if (isSafeWebUrl(directAuth)) return directAuth!!
+            if (isUsableConnectUrl(directAuth)) return directAuth!!
 
-            // 3. RFC 9728 resource_metadata URL in WWW-Authenticate header
+            // 3. RFC 9728 resource_metadata URL in WWW-Authenticate header (only if it supplies a usable parameterized link)
             val metadataUrl = Regex("""resource_metadata=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
                 .find(wwwAuthenticate)?.groupValues?.getOrNull(1)
             if (isSafeWebUrl(metadataUrl)) {
-                discoverOAuthEndpointFromMetadata(metadataUrl!!)?.let { return it }
+                discoverOAuthEndpointFromMetadata(metadataUrl!!)?.takeIf { isUsableConnectUrl(it) }?.let { return it }
             }
         }
 
-        // 4. Probe origin /.well-known/oauth-protected-resource
-        val origin = extractOrigin(endpointUrl)
-        if (origin != null) {
-            discoverOAuthEndpointFromMetadata("$origin/.well-known/oauth-protected-resource")?.let { return it }
-            fetchAuthorizationEndpointFromServer("$origin/.well-known/oauth-authorization-server")?.let { return it }
-        }
-
-        // 5. Well-known preset connect page or safe endpoint origin
+        // 4. For GitHub, Supabase, Vercel, and any server without a registered OAuth client_id,
+        //    route to the real Personal Access Token page instead of a broken bare /oauth/authorize link.
         return fallbackConnectUrl(presetType, endpointUrl) ?: endpointUrl
+    }
+
+    private fun isUsableConnectUrl(url: String?): Boolean {
+        if (!isSafeWebUrl(url)) return false
+        val clean = url!!.trim().lowercase()
+        // Bare OAuth authorize endpoints without client_id always fail (404 / Invalid Sign-In Link / client_id undefined).
+        if (clean.contains("/oauth/authorize") || clean.contains("/oauth2/authorize")) {
+            return clean.contains("client_id=")
+        }
+        return true
     }
 
     private fun discoverOAuthEndpointFromMetadata(metadataUrl: String): String? {
@@ -227,16 +231,15 @@ class McpClient {
             val json = httpGetString(metadataUrl) ?: return null
             val obj = JSONObject(json)
             val direct = obj.optString("authorization_endpoint").trim()
-            if (isSafeWebUrl(direct)) return direct
+            if (isUsableConnectUrl(direct)) return direct
 
             val servers = obj.optJSONArray("authorization_servers")
             val firstServer = servers?.optString(0)?.trim()?.trimEnd('/')
             if (isSafeWebUrl(firstServer)) {
                 fetchAuthorizationEndpointFromServer("$firstServer/.well-known/oauth-authorization-server")
-                    ?.let { return it }
+                    ?.takeIf { isUsableConnectUrl(it) }?.let { return it }
                 fetchAuthorizationEndpointFromServer("$firstServer/.well-known/openid-configuration")
-                    ?.let { return it }
-                return firstServer
+                    ?.takeIf { isUsableConnectUrl(it) }?.let { return it }
             }
             null
         } catch (_: Exception) {
@@ -249,9 +252,7 @@ class McpClient {
             val json = httpGetString(wellKnownUrl) ?: return null
             val obj = JSONObject(json)
             val authEp = obj.optString("authorization_endpoint").trim()
-            if (isSafeWebUrl(authEp)) return authEp
-            val regEp = obj.optString("registration_endpoint").trim()
-            if (isSafeWebUrl(regEp)) return regEp
+            if (isUsableConnectUrl(authEp)) return authEp
             null
         } catch (_: Exception) {
             null
@@ -365,9 +366,12 @@ class McpClient {
         fun fallbackConnectUrl(presetType: String, endpointUrl: String): String? {
             val lower = endpointUrl.lowercase()
             return when {
-                presetType == "github" || "github" in lower -> "https://github.com/settings/tokens"
-                presetType == "supabase" || "supabase.com" in lower -> "https://supabase.com/dashboard/account/tokens"
-                presetType == "vercel" || "vercel.com" in lower -> "https://vercel.com/account/tokens"
+                presetType == "github" || "github" in lower ->
+                    "https://github.com/settings/tokens/new?description=AetherDeckAi+MCP&scopes=repo,read:org"
+                presetType == "supabase" || "supabase.com" in lower ->
+                    "https://supabase.com/dashboard/account/tokens"
+                presetType == "vercel" || "vercel.com" in lower ->
+                    "https://vercel.com/account/settings/tokens"
                 else -> extractOrigin(endpointUrl)?.takeIf { isSafeWebUrl(it) }
             }
         }

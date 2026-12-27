@@ -613,7 +613,9 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         onSaveRemoteConfig = viewModel::saveRemoteLinuxConfig,
                                         onPreviewFile = viewModel::sendCodeToLinuxPreview,
                                         onSaveFile = viewModel::saveCodeToLinuxFile,
+                                        onDeleteFile = viewModel::deleteLinuxFile,
                                         onSetDesktopInstalled = viewModel::setDesktopInstalled,
+                                        onOpenExternalUrl = viewModel::openExternalUrl,
                                         onOpenDrawer = { scope.launch { drawerState.open() } }
                                     )
 

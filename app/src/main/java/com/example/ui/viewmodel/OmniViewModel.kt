@@ -34,9 +34,6 @@ import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -470,7 +467,11 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     _authorizedFolderFiles.value = folderEntries
                 }
                 val combinedAttachments = attachmentsSnapshot + matchedFolderAttachments
-                val systemPrompt = buildSystemPrompt(folderEntries, currentPrefs.authorizedFolderName)
+                val systemPrompt = buildSystemPrompt(
+                    folderEntries = folderEntries,
+                    folderName = currentPrefs.authorizedFolderName,
+                    userPrompt = prompt
+                )
 
                 val result = container.aiClient.streamChat(
                     provider = provider,
@@ -525,10 +526,21 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                         updatedAt = System.currentTimeMillis()
                     )
                 )
+                val savedWebFiles = maybeSaveGeneratedWebFiles(finalContent)
+                val finalWithNote = if (savedWebFiles.isNotEmpty()) {
+                    "$finalContent\n\n---\n💾 บันทึกไฟล์ลง Workspace อัตโนมัติแล้ว: ${savedWebFiles.joinToString(", ") { "`$it`" }}"
+                } else {
+                    finalContent
+                }
+                if (savedWebFiles.isNotEmpty()) {
+                    writeMutex.withLock {
+                        container.database.messageDao().updateContent(assistantMsgId, finalWithNote)
+                    }
+                }
                 if (!isAppInForeground) {
                     container.notificationHelper.notifyAiReplyFinished(
                         title = "${provider.name} • $effectiveModel",
-                        preview = finalContent
+                        preview = finalWithNote
                     )
                 }
                 scheduleAutoSync()
@@ -635,64 +647,157 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 } else {
                     emptyList<FolderFileEntry>() to emptyList()
                 }
-                val combinedAttachments = attachmentsSnapshot + matchedFolderAttachments
-                val systemPrompt = buildSystemPrompt(folderEntries, currentPrefs.authorizedFolderName)
-
-                val results = coroutineScope {
-                    runnableMembers.map { (p, mId, key) ->
-                        async {
-                            val res = container.aiClient.streamChat(
-                                provider = p,
-                                modelId = mId,
-                                apiKey = key,
-                                history = history,
-                                systemPrompt = systemPrompt,
-                                attachments = combinedAttachments,
-                                onDelta = {}
-                            )
-                            Triple(p, mId, res)
-                        }
-                    }.awaitAll()
+                if (folderEntries.isNotEmpty() || currentPrefs.authorizedFolderUri.isNotBlank()) {
+                    _authorizedFolderFiles.value = folderEntries
                 }
+                val combinedAttachments = attachmentsSnapshot + matchedFolderAttachments
+                val baseSystemPrompt = buildSystemPrompt(
+                    folderEntries = folderEntries,
+                    folderName = currentPrefs.authorizedFolderName,
+                    userPrompt = prompt
+                )
 
                 val builder = StringBuilder()
-                builder.appendLine("👥 **${group.name}** (${results.size} models)")
-                val successfulDrafts = mutableListOf<Pair<String, String>>()
-                results.forEach { (p, mId, res) ->
-                    val label = "${p.name} • ${res.resolvedModelId ?: mId}"
-                    builder.appendLine("\n### $label")
+                builder.appendLine("👥 **${group.name}** (${runnableMembers.size} models • โหมดปรึกษากันทีละรอบ)")
+
+                data class GroupTurn(
+                    val provider: ProviderConfigEntity,
+                    val modelId: String,
+                    val apiKey: String?,
+                    val label: String,
+                    val round1Text: String
+                )
+
+                val round1Turns = mutableListOf<GroupTurn>()
+                val transcript = StringBuilder()
+
+                // Round 1: Sequential discussion — every model reads previous models' opinions before answering
+                builder.appendLine("\n## รอบที่ 1: เสนอความเห็นและต่อยอดกัน")
+                for ((idx, triple) in runnableMembers.withIndex()) {
+                    val (p, mId, key) = triple
+                    val shortModel = mId.substringAfterLast('/')
+                    val statusHint = builder.toString() +
+                        "\n### ${idx + 1}. ${p.name} • $shortModel\n⏳ กำลังอ่านความเห็นก่อนหน้าและคิดคำตอบ..."
+                    container.database.messageDao().updateContent(assistantMsgId, statusHint)
+
+                    val round1System = buildString {
+                        appendLine(baseSystemPrompt)
+                        appendLine()
+                        appendLine("You are participant #${idx + 1} of ${runnableMembers.size} (${p.name} / $mId) in a collaborative AI team discussion inside AetherDeckAi.")
+                        if (idx == 0) {
+                            appendLine("Provide a clear initial analysis and proposal in the user's language. Be concise and leave room for teammates to critique and refine.")
+                        } else {
+                            appendLine("Read your teammates' previous responses carefully. Explicitly reference points you agree with, point out any errors/risks/missing details, and build a stronger answer in the user's language.")
+                        }
+                    }.trim()
+
+                    val turnMessages = if (round1Turns.isEmpty()) {
+                        history
+                    } else {
+                        history + MessageEntity(
+                            id = "grp_r1_$idx",
+                            conversationId = convId,
+                            role = "user",
+                            content = buildString {
+                                appendLine("Original user request: $prompt")
+                                appendLine("\nWhat your teammates have said so far:")
+                                append(transcript)
+                                appendLine("\nNow respond as ${p.name} • $shortModel by reviewing, correcting, or building upon what they wrote.")
+                            }
+                        )
+                    }
+
+                    val res = container.aiClient.streamChat(
+                        provider = p,
+                        modelId = mId,
+                        apiKey = key,
+                        history = turnMessages,
+                        systemPrompt = round1System,
+                        attachments = combinedAttachments,
+                        onDelta = {}
+                    )
+                    val resolved = res.resolvedModelId ?: mId
+                    val label = "${p.name} • $resolved"
+                    builder.appendLine("\n### ${idx + 1}. $label")
                     if (res.errorMessage != null && res.fullText.isBlank()) {
                         builder.appendLine("⚠️ ${res.errorMessage}")
                     } else {
                         val txt = res.fullText.ifBlank { "(empty)" }
                         builder.appendLine(txt)
                         if (res.fullText.isNotBlank()) {
-                            successfulDrafts.add(label to res.fullText)
+                            round1Turns.add(GroupTurn(p, resolved, key, label, res.fullText))
+                            transcript.appendLine("\n[$label - รอบที่ 1]:\n${res.fullText}")
                         }
                     }
+                    container.database.messageDao().updateContent(assistantMsgId, builder.toString())
                 }
-                container.database.messageDao().updateContent(assistantMsgId, builder.toString())
 
-                // Stage 2: Synthesizer summary when 2+ models responded
-                if (successfulDrafts.size >= 2) {
+                // Round 2: Peer review round when 2+ models participated
+                val round2Transcript = StringBuilder()
+                if (round1Turns.size >= 2) {
+                    builder.appendLine("\n---\n## รอบที่ 2: ตรวจทานและถกเถียงเพื่อหาข้อสรุป")
+                    for ((idx, turn) in round1Turns.withIndex()) {
+                        val statusHint = builder.toString() +
+                            "\n### ${turn.label} (รีวิว)\n⏳ กำลังตรวจความเห็นของเพื่อนในทีม..."
+                        container.database.messageDao().updateContent(assistantMsgId, statusHint)
+
+                        val reviewPrompt = buildString {
+                            appendLine("User request: $prompt")
+                            appendLine("\nFull Round 1 discussion among all team members:")
+                            append(transcript)
+                            if (round2Transcript.isNotEmpty()) {
+                                appendLine("\nRound 2 peer reviews so far:")
+                                append(round2Transcript)
+                            }
+                            appendLine("\nIn under 180 words (in the user's language), briefly review the other models' points, flag any remaining flaw or gap, and state which approach you recommend for the final conclusion.")
+                        }
+                        val reviewRes = container.aiClient.streamChat(
+                            provider = turn.provider,
+                            modelId = turn.modelId,
+                            apiKey = turn.apiKey,
+                            history = listOf(
+                                MessageEntity(
+                                    id = "grp_r2_$idx",
+                                    conversationId = convId,
+                                    role = "user",
+                                    content = reviewPrompt
+                                )
+                            ),
+                            systemPrompt = "$baseSystemPrompt\nYou are ${turn.label} doing a focused peer review after Round 1.",
+                            onDelta = {}
+                        )
+                        if (reviewRes.fullText.isNotBlank()) {
+                            builder.appendLine("\n### ${turn.label} (รีวิว)")
+                            builder.appendLine(reviewRes.fullText)
+                            round2Transcript.appendLine("\n[${turn.label} - รอบที่ 2]:\n${reviewRes.fullText}")
+                            container.database.messageDao().updateContent(assistantMsgId, builder.toString())
+                        }
+                    }
+
+                    // Final Round: Lead synthesizer reads full Round 1 + Round 2 transcript
                     val leadSpec = group.leadMember
-                    val synthMember = runnableMembers.firstOrNull { (p, mId, _) ->
-                        p.id == leadSpec?.providerId && mId == leadSpec.modelId
-                    } ?: runnableMembers.first()
-                    val (synthProvider, synthModel, synthKey) = synthMember
+                    val synthTurn = round1Turns.firstOrNull { t ->
+                        t.provider.id == leadSpec?.providerId && t.modelId == leadSpec.modelId
+                    } ?: round1Turns.first()
+
+                    val synthStatus = builder.toString() +
+                        "\n---\n### ✨ ข้อสรุปรวมของกลุ่ม (${synthTurn.label})\n⏳ กำลังสรุปคำตอบสุดท้าย..."
+                    container.database.messageDao().updateContent(assistantMsgId, synthStatus)
 
                     val synthPrompt = buildString {
                         appendLine("The user asked: $prompt")
-                        appendLine("\nHere are independent answers from ${successfulDrafts.size} AI models:")
-                        successfulDrafts.forEach { (label, ans) ->
-                            appendLine("\n--- $label ---\n$ans")
+                        appendLine("\n### Round 1 Proposals")
+                        append(transcript)
+                        if (round2Transcript.isNotEmpty()) {
+                            appendLine("\n### Round 2 Peer Reviews")
+                            append(round2Transcript)
                         }
-                        appendLine("\nSynthesize the best, most accurate, unified final answer in the user's language. Highlight agreement and resolve any differences concisely.")
+                        appendLine("\nAs the team lead, write the single best, accurate, actionable final answer in the user's language, synthesizing the team's consensus and resolving disagreements clearly.")
                     }
                     val synthRes = container.aiClient.streamChat(
-                        provider = synthProvider,
-                        modelId = synthModel,
-                        apiKey = synthKey,
+                        provider = synthTurn.provider,
+                        modelId = synthTurn.modelId,
+                        apiKey = synthTurn.apiKey,
                         history = listOf(
                             MessageEntity(
                                 id = "synth_req",
@@ -701,13 +806,18 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                                 content = synthPrompt
                             )
                         ),
-                        systemPrompt = "You are the lead synthesizer combining answers from multiple AI models.",
+                        systemPrompt = "$baseSystemPrompt\nYou are the lead synthesizer presenting the final agreed result of the AI group.",
                         onDelta = {}
                     )
                     if (synthRes.fullText.isNotBlank()) {
-                        builder.appendLine("\n---\n### ✨ Combined Conclusion (${synthRes.resolvedModelId ?: synthModel})")
+                        builder.appendLine("\n---\n### ✨ ข้อสรุปรวมของกลุ่ม (${synthRes.resolvedModelId ?: synthTurn.modelId})")
                         builder.appendLine(synthRes.fullText)
                     }
+                }
+
+                val savedWebFiles = maybeSaveGeneratedWebFiles(builder.toString())
+                if (savedWebFiles.isNotEmpty()) {
+                    builder.appendLine("\n---\n💾 บันทึกไฟล์ลง Workspace อัตโนมัติแล้ว: ${savedWebFiles.joinToString(", ") { "`$it`" }}")
                 }
 
                 val finalContent = builder.toString()
@@ -747,12 +857,46 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         return true
     }
 
+    private fun maybeSaveGeneratedWebFiles(reply: String): List<String> {
+        val codeBlockRegex = Regex("```(html|htm|css|js|javascript|svg)\\s*\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+        val matches = codeBlockRegex.findAll(reply).toList()
+        if (matches.isEmpty()) return emptyList()
+        val saved = mutableListOf<String>()
+        matches.forEachIndexed { idx, match ->
+            val lang = match.groupValues[1].lowercase()
+            val body = match.groupValues[2].trim()
+            if (body.length < 25) return@forEachIndexed
+            val firstLine = body.lines().firstOrNull().orEmpty()
+            val hintMatch = Regex("(?:<!--|//|/\\*)\\s*([a-zA-Z0-9._-]+\\.(?:html|htm|css|js|svg))\\s*(?:-->|\\*/)?", RegexOption.IGNORE_CASE)
+                .find(firstLine)
+            val fallbackName = when {
+                lang in setOf("html", "htm") && (body.contains("<!DOCTYPE", ignoreCase = true) || body.contains("<html", ignoreCase = true)) ->
+                    if (idx == 0) "ai_preview.html" else "page_${idx + 1}.html"
+                lang == "css" -> "style.css"
+                lang in setOf("js", "javascript") -> "script.js"
+                lang == "svg" -> "graphic_${idx + 1}.svg"
+                else -> null
+            }
+            val filename = hintMatch?.groupValues?.get(1) ?: fallbackName ?: return@forEachIndexed
+            val workspacePath = "/workspace/$filename"
+            if (lang in setOf("html", "htm", "svg") && filename.endsWith(".html", ignoreCase = true)) {
+                container.linuxEngine.setPreviewHtml(body, workspacePath)
+            } else {
+                container.linuxEngine.upsertFile(workspacePath, body)
+            }
+            if (workspacePath !in saved) saved.add(workspacePath)
+        }
+        return saved
+    }
+
     private fun buildSystemPrompt(
         folderEntries: List<FolderFileEntry> = emptyList(),
-        folderName: String = ""
+        folderName: String = "",
+        userPrompt: String = ""
     ): String {
         val activeSkills = skills.value.filter { it.isInstalled && it.isEnabled }
         val activeMcps = mcpServers.value.filter { it.isEnabled }
+        val workspaceContext = container.linuxEngine.buildWorkspaceContextPrompt(userPrompt)
         return buildString {
             appendLine("You are AetherDeckAi, a multi-provider AI assistant created by NonKungCh.")
             if (activeSkills.isNotEmpty()) {
@@ -772,10 +916,13 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             if (folderEntries.isNotEmpty()) {
                 val label = folderName.ifBlank { "Authorized Folder" }
                 appendLine("\n### Authorized Device Folder: $label")
-                appendLine("You ONLY have permission to inspect files inside this approved folder (listed below). If the user asks about files outside this folder, politely tell them you need their explicit permission first.")
-                folderEntries.take(40).forEach { f ->
+                appendLine("You have permission to inspect files inside this approved folder (listed below). File contents matching the user's request are attached directly. If the user asks about files outside this folder, politely tell them you need their explicit permission first.")
+                folderEntries.take(60).forEach { f ->
                     appendLine("- ${f.displayName} (${f.mimeType}, ${AttachmentManager.formatSize(f.sizeBytes)})")
                 }
+            }
+            if (workspaceContext.isNotBlank()) {
+                appendLine("\n$workspaceContext")
             }
         }.trim()
     }
@@ -1028,11 +1175,8 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     if (server.status != "auth_required") {
                         container.notificationHelper.notifyMcpStatusChanged(
                             serverName = server.name,
-                            statusText = "Web authorization required"
+                            statusText = "Token or authorization required"
                         )
-                    }
-                    if (McpClient.isSafeWebUrl(res.authUrl)) {
-                        _openUrlEvents.tryEmit(res.authUrl)
                     }
                 }
                 is McpDiscoverResult.Error -> {
@@ -1299,6 +1443,10 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
 
     fun saveCodeToLinuxFile(filename: String, content: String) {
         container.linuxEngine.upsertFile(filename, content)
+    }
+
+    fun deleteLinuxFile(path: String) {
+        container.linuxEngine.deleteFile(path)
     }
 
     // --- Preferences & Cloud Sync ---

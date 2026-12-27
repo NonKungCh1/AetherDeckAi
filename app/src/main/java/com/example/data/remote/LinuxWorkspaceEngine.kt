@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -10,6 +11,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -31,29 +33,115 @@ data class CommandExecutionResult(
     val previewHtml: String? = null
 )
 
-class LinuxWorkspaceEngine {
+class LinuxWorkspaceEngine(private val context: Context? = null) {
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
-    private val _files = MutableStateFlow(
-        listOf(
-            VirtualFile(
-                path = "/workspace/README.md",
-                content = "# AetherDeckAi Linux Workspace\nCreated by NonKungCh\n\nUse this sandbox to inspect AI-generated code, run shell commands, or preview HTML live."
-            ),
-            VirtualFile(
-                path = "/workspace/demo.html",
-                content = SAMPLE_DASHBOARD_HTML
-            )
-        )
-    )
+    private val workspaceRootDir: File? = context?.let { ctx ->
+        File(ctx.filesDir, "workspace").apply { mkdirs() }
+    }
+
+    private val _files = MutableStateFlow<List<VirtualFile>>(emptyList())
     val files: StateFlow<List<VirtualFile>> = _files.asStateFlow()
 
     private val _previewHtml = MutableStateFlow<String?>(SAMPLE_DASHBOARD_HTML)
     val previewHtml: StateFlow<String?> = _previewHtml.asStateFlow()
+
+    init {
+        val loaded = loadFilesFromDisk()
+        if (loaded.isNotEmpty()) {
+            _files.value = loaded
+            loaded.firstOrNull { it.isPreviewableHtml }?.let { _previewHtml.value = it.content }
+        } else {
+            val defaults = listOf(
+                VirtualFile(
+                    path = "/workspace/README.md",
+                    content = "# AetherDeckAi Linux Workspace\nCreated by NonKungCh\n\nPersistent local workspace stored safely inside the app sandbox.\nAI models can read and save code/website files here, and you can connect a remote Linux Mint PC for full OS shell access."
+                ),
+                VirtualFile(
+                    path = "/workspace/demo.html",
+                    content = SAMPLE_DASHBOARD_HTML
+                )
+            )
+            defaults.forEach { writeFileToDisk(it.path, it.content) }
+            _files.value = defaults.sortedBy { it.path }
+        }
+    }
+
+    private fun normalizeWorkspacePath(rawPath: String): String? {
+        val stripped = rawPath.trim().replace('\\', '/')
+        if (stripped.isEmpty()) return null
+        val relative = when {
+            stripped == "/workspace" || stripped == "/workspace/" -> return null
+            stripped.startsWith("/workspace/") -> stripped.removePrefix("/workspace/")
+            stripped.startsWith("/") -> stripped.removePrefix("/")
+            stripped.startsWith("./") -> stripped.removePrefix("./")
+            else -> stripped
+        }.trimStart('/')
+        if (relative.isEmpty()) return null
+        val segments = relative.split('/').filter { it.isNotEmpty() && it != "." }
+        if (segments.isEmpty() || segments.any { it == ".." }) return null
+        return "/workspace/${segments.joinToString("/")}"
+    }
+
+    private fun resolveSafeDiskFile(workspacePath: String): File? {
+        val root = workspaceRootDir ?: return null
+        val normalized = normalizeWorkspacePath(workspacePath) ?: return null
+        val relative = normalized.removePrefix("/workspace/")
+        return runCatching {
+            val rootCanonical = root.canonicalPath
+            val candidate = File(root, relative)
+            val candidateCanonical = candidate.canonicalPath
+            if (candidateCanonical.startsWith(rootCanonical + File.separator)) candidate else null
+        }.getOrNull()
+    }
+
+    private fun writeFileToDisk(workspacePath: String, content: String) {
+        val target = resolveSafeDiskFile(workspacePath) ?: return
+        runCatching {
+            target.parentFile?.mkdirs()
+            target.writeText(content, Charsets.UTF_8)
+        }
+    }
+
+    private fun deleteFileFromDisk(workspacePath: String): Boolean {
+        val target = resolveSafeDiskFile(workspacePath) ?: return false
+        return runCatching { target.exists() && target.delete() }.getOrDefault(false)
+    }
+
+    private fun loadFilesFromDisk(): List<VirtualFile> {
+        val root = workspaceRootDir ?: return emptyList()
+        if (!root.exists()) return emptyList()
+        return runCatching {
+            val rootCanonical = root.canonicalPath
+            root.walkTopDown()
+                .maxDepth(4)
+                .filter { it.isFile && it.length() <= MAX_PERSISTED_READ_BYTES }
+                .take(MAX_WORKSPACE_FILES)
+                .mapNotNull { file ->
+                    val canonical = runCatching { file.canonicalPath }.getOrNull() ?: return@mapNotNull null
+                    if (!canonical.startsWith(rootCanonical + File.separator)) return@mapNotNull null
+                    val rel = canonical.removePrefix(rootCanonical + File.separator).replace(File.separatorChar, '/')
+                    val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return@mapNotNull null
+                    VirtualFile(
+                        path = "/workspace/$rel",
+                        content = content,
+                        updatedAt = file.lastModified()
+                    )
+                }
+                .sortedBy { it.path }
+                .toList()
+        }.getOrDefault(emptyList())
+    }
+
+    fun refreshFromDisk() {
+        if (workspaceRootDir != null) {
+            _files.value = loadFilesFromDisk()
+        }
+    }
 
     fun setPreviewHtml(html: String, filename: String = "/workspace/ai_preview.html") {
         upsertFile(filename, html)
@@ -61,13 +149,70 @@ class LinuxWorkspaceEngine {
     }
 
     fun upsertFile(path: String, content: String) {
-        val normalized = if (path.startsWith("/")) path else "/workspace/$path"
+        val normalized = normalizeWorkspacePath(path) ?: return
+        writeFileToDisk(normalized, content)
         val current = _files.value.toMutableList()
         val idx = current.indexOfFirst { it.path == normalized }
         val file = VirtualFile(normalized, content, System.currentTimeMillis())
         if (idx >= 0) current[idx] = file else current.add(file)
         _files.value = current.sortedBy { it.path }
         if (file.isPreviewableHtml) _previewHtml.value = content
+    }
+
+    fun deleteFile(path: String): Boolean {
+        val target = _files.value.firstOrNull { it.path == path || it.name == path } ?: return false
+        deleteFileFromDisk(target.path)
+        _files.value = _files.value.filterNot { it.path == target.path }
+        return true
+    }
+
+    fun readFileText(pathOrName: String): String? {
+        val normalized = normalizeWorkspacePath(pathOrName)
+        return _files.value.firstOrNull {
+            (normalized != null && it.path == normalized) || it.name.equals(pathOrName.trim(), ignoreCase = true)
+        }?.content
+    }
+
+    fun buildWorkspaceContextPrompt(userPrompt: String, maxChars: Int = 12_000): String {
+        val currentFiles = _files.value
+        if (currentFiles.isEmpty()) return ""
+        val lowerPrompt = userPrompt.lowercase(Locale.US)
+        val generalReadRequested = GENERAL_FILE_KEYWORDS.any { lowerPrompt.contains(it) }
+        val matched = currentFiles.filter { f ->
+            val nameLower = f.name.lowercase(Locale.US)
+            val stemLower = nameLower.substringBeforeLast('.')
+            lowerPrompt.contains(nameLower) ||
+                lowerPrompt.contains(f.path.lowercase(Locale.US)) ||
+                (stemLower.length >= 3 && lowerPrompt.contains(stemLower))
+        }
+        val toInclude = when {
+            matched.isNotEmpty() -> (matched + if (generalReadRequested) currentFiles.filterNot { it in matched } else emptyList())
+                .take(5)
+            generalReadRequested -> currentFiles.sortedBy { it.content.length }.take(4)
+            else -> emptyList()
+        }
+
+        return buildString {
+            appendLine("### Persistent Linux Workspace (/workspace)")
+            appendLine("Stored files on device (read-ready). When generating a website, wrap code in fenced ```html / ```css / ```js blocks with a filename comment like `<!-- index.html -->` so the app saves it into /workspace automatically.")
+            currentFiles.take(40).forEach { f ->
+                appendLine("- ${f.path} (${f.content.length} chars)")
+            }
+            var used = 0
+            toInclude.forEach { f ->
+                if (used >= maxChars) return@forEach
+                val budget = (maxChars - used).coerceAtMost(4_500)
+                if (budget <= 0) return@forEach
+                val body = if (f.content.length > budget) {
+                    f.content.take(budget) + "\n... [truncated]"
+                } else {
+                    f.content
+                }
+                appendLine("\n--- ${f.path} ---")
+                appendLine(body)
+                used += body.length
+            }
+        }.trim()
     }
 
     suspend fun execute(
@@ -140,73 +285,95 @@ class LinuxWorkspaceEngine {
         return when (cmd) {
             "help" -> CommandExecutionResult(
                 """
-                AetherDeckAi Local Sandbox Commands:
-                  ls, ls -la         List workspace files
+                AetherDeckAi Persistent Workspace Commands:
+                  ls, ls -la         List workspace files (saved on device)
                   find .             Show all files in /workspace
                   pwd                Print working directory
                   cat <file>         Display file contents
                   touch <file>       Create empty file
+                  mkdir <dir>        Create folder in /workspace
                   write <file> <txt> Write content to a file
                   rm <file>          Remove file from workspace
-                  uname -a           Kernel & sandbox info
-                  whoami             Current sandbox user
+                  uname -a           Workspace & sandbox info
+                  whoami             Current workspace user
                   date               Current timestamp
-                  git status         Simulated repo status
+                  git status         Workspace file count summary
                   demo               Regenerate demo.html dashboard preview
                   clear              Clear terminal output
+                (Connect a Remote Linux Mint PC in Settings for full bash/apt/python/node.)
                 """.trimIndent(),
                 false
             )
             "pwd" -> CommandExecutionResult("/workspace", false)
-            "whoami" -> CommandExecutionResult("omniai-sandbox (nonkungch)", false)
+            "whoami" -> CommandExecutionResult("aetherdeck-local (nonkungch)", false)
             "uname" -> CommandExecutionResult(
-                "Linux omniai-sandbox 6.8.0-sandbox #1 SMP x86_64 GNU/Linux (Local Mode)",
+                "AetherDeckAi Persistent Workspace (Android Sandbox) • Remote bridge ready for Linux Mint",
                 false
             )
             "date" -> CommandExecutionResult(now, false)
             "ls", "dir" -> {
+                refreshFromDisk()
                 val list = _files.value
                 val output = if (args.contains("-la") || args.contains("-l")) {
                     buildString {
                         appendLine("total ${list.size}")
                         list.forEach { f ->
-                            appendLine("-rw-r--r-- 1 omniai dev ${f.content.length.toString().padStart(6)} ${f.name}")
+                            val rel = f.path.removePrefix("/workspace/")
+                            appendLine("-rw-r--r-- 1 aether dev ${f.content.length.toString().padStart(6)} $rel")
                         }
                     }.trimEnd()
                 } else {
-                    list.joinToString("  ") { it.name }
+                    list.joinToString("  ") { it.path.removePrefix("/workspace/") }
                 }
-                CommandExecutionResult(output, false)
+                CommandExecutionResult(output.ifBlank { "(empty workspace)" }, false)
             }
-            "find" -> CommandExecutionResult(_files.value.joinToString("\n") { it.path }, false)
+            "find" -> {
+                refreshFromDisk()
+                CommandExecutionResult(_files.value.joinToString("\n") { it.path }.ifBlank { "(empty)" }, false)
+            }
             "cat" -> {
                 val target = args.firstOrNull()
                     ?: return CommandExecutionResult("cat: missing file operand", true)
-                val file = _files.value.firstOrNull { it.name == target || it.path == target }
-                    ?: return CommandExecutionResult("cat: $target: No such file", true)
+                val normalized = normalizeWorkspacePath(target)
+                val file = _files.value.firstOrNull {
+                    it.name == target || it.path == target || (normalized != null && it.path == normalized)
+                } ?: return CommandExecutionResult("cat: $target: No such file", true)
                 CommandExecutionResult(file.content, false, if (file.isPreviewableHtml) file.content else null)
             }
             "touch" -> {
                 val target = args.firstOrNull()
                     ?: return CommandExecutionResult("touch: missing filename", true)
-                upsertFile(target, "")
-                CommandExecutionResult("created /workspace/${target.substringAfterLast('/')}", false)
+                val normalized = normalizeWorkspacePath(target)
+                    ?: return CommandExecutionResult("touch: invalid path '$target'", true)
+                upsertFile(normalized, "")
+                CommandExecutionResult("created $normalized", false)
+            }
+            "mkdir" -> {
+                val target = args.firstOrNull()
+                    ?: return CommandExecutionResult("mkdir: missing directory name", true)
+                val normalized = normalizeWorkspacePath(target)
+                    ?: return CommandExecutionResult("mkdir: invalid path '$target'", true)
+                val dir = resolveSafeDiskFile(normalized)
+                    ?: return CommandExecutionResult("mkdir: invalid path '$target'", true)
+                val ok = runCatching { dir.mkdirs() || dir.exists() }.getOrDefault(false)
+                if (ok) CommandExecutionResult("created directory $normalized", false)
+                else CommandExecutionResult("mkdir: failed to create '$normalized'", true)
             }
             "write" -> {
                 if (args.size < 2) {
                     return CommandExecutionResult("usage: write <filename> <content>", true)
                 }
                 val target = args.first()
+                val normalized = normalizeWorkspacePath(target)
+                    ?: return CommandExecutionResult("write: invalid path '$target'", true)
                 val text = command.substringAfter(target).trim()
-                upsertFile(target, text)
-                CommandExecutionResult("wrote ${text.length} bytes to /workspace/${target.substringAfterLast('/')}", false)
+                upsertFile(normalized, text)
+                CommandExecutionResult("wrote ${text.length} bytes to $normalized", false)
             }
             "rm" -> {
                 val target = args.firstOrNull()
                     ?: return CommandExecutionResult("rm: missing filename", true)
-                val before = _files.value.size
-                _files.value = _files.value.filterNot { it.name == target || it.path == target }
-                if (_files.value.size == before) {
+                if (!deleteFile(target)) {
                     CommandExecutionResult("rm: cannot remove '$target': No such file", true)
                 } else {
                     CommandExecutionResult("removed $target", false)
@@ -214,11 +381,11 @@ class LinuxWorkspaceEngine {
             }
             "echo" -> CommandExecutionResult(args.joinToString(" ").trim('"', '\''), false)
             "git" -> CommandExecutionResult(
-                "On branch main\nTracked files: ${_files.value.size}\nnothing to commit, working tree clean",
+                "On branch main\nPersisted workspace files: ${_files.value.size}\nworking tree ready",
                 false
             )
             "env" -> CommandExecutionResult(
-                "WORKSPACE=/workspace\nMODE=LOCAL_SANDBOX\nAPP=AetherDeckAi\nAUTHOR=NonKungCh\nSHELL=/bin/omniai-sh",
+                "WORKSPACE=${workspaceRootDir?.absolutePath ?: "/workspace"}\nMODE=PERSISTENT_LOCAL\nAPP=AetherDeckAi\nAUTHOR=NonKungCh\nLINUX_MINT_REF=$LINUX_MINT_EDITION_URL",
                 false
             )
             "demo" -> {
@@ -226,13 +393,21 @@ class LinuxWorkspaceEngine {
                 CommandExecutionResult("Generated /workspace/demo.html — open Preview tab to view.", false, SAMPLE_DASHBOARD_HTML)
             }
             else -> CommandExecutionResult(
-                "sh: $cmd: not found in Local Sandbox. Switch to Remote Linux for full OS shell, or run 'help'.",
+                "sh: $cmd: not available in local sandbox. Connect a Remote Linux Mint PC for full shell commands, or run 'help'.",
                 true
             )
         }
     }
 
     companion object {
+        const val LINUX_MINT_EDITION_URL = "https://www.linuxmint.com/edition.php?id=329"
+        private const val MAX_PERSISTED_READ_BYTES = 512L * 1024L
+        private const val MAX_WORKSPACE_FILES = 100
+        private val GENERAL_FILE_KEYWORDS = listOf(
+            "ไฟล์", "อ่านไฟล์", "โฟลเดอร์", "โค้ด", "เว็บ", "เว็บไซต์", "โปรเจกต์", "หน้าเว็บ",
+            "file", "files", "read", "folder", "workspace", "code", "website", "web", "html", "css", "js", "project", "inspect"
+        )
+
         val SAMPLE_DASHBOARD_HTML = """
 <!DOCTYPE html>
 <html lang="en">

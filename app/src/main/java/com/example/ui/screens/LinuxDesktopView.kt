@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -57,8 +58,8 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -91,6 +92,8 @@ import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.data.local.LinuxLogEntity
 import com.example.data.remote.VirtualFile
+import com.example.i18n.AppLanguage
+import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.ui.components.HeroBannerImage
 import com.example.ui.components.OmniLogoAvatar
@@ -115,20 +118,20 @@ enum class DesktopAppWindow {
 @Composable
 fun DesktopInstallCard(
     onInstalled: () -> Unit,
+    onOpenMintPage: () -> Unit = {},
+    onConfigureRemote: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
-    var isInstalling by remember { mutableStateOf(false) }
-    var progress by remember { mutableFloatStateOf(0f) }
-    var stepLabel by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
+    val isThai = LocalAppLanguage.current == AppLanguage.TH
 
     Column(
         modifier = modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
     ) {
         Surface(
             shape = RoundedCornerShape(22.dp),
@@ -148,8 +151,8 @@ fun DesktopInstallCard(
                     modifier = Modifier.clip(RoundedCornerShape(14.dp))
                 )
                 StatusPill(
-                    text = strings.desktopSimulationBadge,
-                    dotColor = AmberWarning
+                    text = if (isThai) "พื้นที่ทำงานไฟล์จริง (Persistent Workspace)" else "Persistent Local Workspace",
+                    dotColor = TerminalEmerald
                 )
                 Text(
                     text = strings.desktopInstallTitle,
@@ -157,62 +160,101 @@ fun DesktopInstallCard(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = strings.desktopInstallSubtitle,
+                    text = if (isThai) {
+                        "เปิดใช้งานพื้นที่ทำงาน /workspace ที่บันทึกไฟล์จริงลงในเครื่องได้ถาวร ให้ AI อ่านไฟล์ สร้างโค้ด HTML/CSS/JS และเปิดดูตัวอย่างเว็บได้ทันที"
+                    } else {
+                        "Open the persistent /workspace stored on-device so AI can read files, write HTML/CSS/JS sites, and preview them live."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
 
-                if (isInstalling) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                Button(
+                    onClick = onInstalled,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("install_desktop_button")
+                ) {
+                    Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (isThai) "เปิดใช้งาน Workspace Desktop" else "Open Workspace Desktop"
+                    )
+                }
+            }
+        }
+
+        // Honest Linux Mint (edition.php?id=329) info & Remote Bridge card
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color(0xFF0E1713),
+            border = BorderStroke(1.dp, TerminalEmerald.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Cloud,
+                        contentDescription = "Linux Mint",
+                        tint = TerminalEmerald,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = if (isThai) "Linux Mint (edition.php?id=329)" else "Linux Mint (edition.php?id=329)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color(0xFFE6EDF3),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Text(
+                    text = if (isThai) {
+                        "หมายเหตุ: ไฟล์ Linux Mint (id=329) เป็นอิมเมจ PC แบบ x86_64 (~2.8 GB) จึงไม่สามารถดาวน์โหลดและบูตติดตั้งอัตโนมัติในแอป Android ได้โดยตรง (และข้อจำกัดความปลอดภัยของระบบไม่รองรับการรัน OS ภายนอก)\n\nแต่คุณสามารถใช้งาน 2 ทางเลือกได้จริง:\n1. ใช้ Workspace ในแอป (บันทึกไฟล์จริง, AI อ่าน/เขียนเว็บ HTML/CSS/JS ได้ทันที)\n2. เชื่อมต่อเครื่องคอม Linux Mint ผ่าน Remote Linux Bridge เพื่อรัน bash/node/python เต็มรูปแบบ"
+                    } else {
+                        "Note: Linux Mint (id=329) is a ~2.8 GB x86_64 desktop PC ISO, so it cannot auto-download or boot natively inside Android.\n\nUse either real option:\n1. In-app persistent /workspace (AI reads & builds web files directly).\n2. Connect a Linux Mint PC via Remote Linux Bridge for full bash/node/python."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFB7C9C0)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenMintPage,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("open_linux_mint_page_button")
                     ) {
-                        LinearProgressIndicator(
-                            progress = { progress },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                        )
+                        Icon(Icons.Outlined.Web, null, Modifier.size(16.dp), tint = TerminalEmerald)
+                        Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "${(progress * 100).roundToInt()}% • $stepLabel",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            text = if (isThai) "เปิดเว็บ Linux Mint" else "Linux Mint Page",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = TerminalEmerald
                         )
                     }
-                } else {
                     Button(
-                        onClick = {
-                            isInstalling = true
-                            scope.launch {
-                                stepLabel = strings.desktopInstallStep1
-                                for (i in 1..35) {
-                                    progress = i / 100f
-                                    delay(18)
-                                }
-                                stepLabel = strings.desktopInstallStep2
-                                for (i in 36..72) {
-                                    progress = i / 100f
-                                    delay(18)
-                                }
-                                stepLabel = strings.desktopInstallStep3
-                                for (i in 73..100) {
-                                    progress = i / 100f
-                                    delay(14)
-                                }
-                                isInstalling = false
-                                onInstalled()
-                            }
-                        },
+                        onClick = onConfigureRemote,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("install_desktop_button")
+                            .weight(1f)
+                            .testTag("connect_remote_mint_button")
                     ) {
-                        Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(strings.desktopInstallButton)
+                        Icon(Icons.Outlined.Cloud, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isThai) "เชื่อม Remote PC" else "Remote Linux",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -232,6 +274,7 @@ fun LinuxDesktopEnvironment(
     onPreviewHtml: (String) -> Unit,
     onToggleMode: () -> Unit = {},
     onConfigureRemote: () -> Unit = {},
+    onOpenMintPage: () -> Unit = {},
     onOpenDrawer: () -> Unit = {},
     onExitToTerminal: () -> Unit,
     onUninstallDesktop: () -> Unit
@@ -832,6 +875,10 @@ fun LinuxDesktopEnvironment(
                     StartMenuRow(Icons.Outlined.Settings, strings.configureRemote) {
                         showStartMenu = false
                         onConfigureRemote()
+                    }
+                    StartMenuRow(Icons.Outlined.Web, "Linux Mint (id=329)", tint = TerminalEmerald) {
+                        showStartMenu = false
+                        onOpenMintPage()
                     }
                     StartMenuRow(Icons.Outlined.Terminal, strings.desktopBackToTerminal, tint = AmberWarning) {
                         showStartMenu = false

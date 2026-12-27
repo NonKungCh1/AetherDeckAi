@@ -74,17 +74,19 @@ class AttachmentManager(private val context: Context) {
     ): Result<ChatAttachment> = withContext(Dispatchers.IO) {
         runCatching {
             val cr = context.contentResolver
-            var name = "file"
+            var name = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.takeIf { it.isNotBlank() } ?: "file"
             var size = 0L
-            cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIdx >= 0) name = c.getString(nameIdx)?.takeIf { it.isNotBlank() } ?: name
-                    if (sizeIdx >= 0 && !c.isNull(sizeIdx)) size = c.getLong(sizeIdx)
+            runCatching {
+                cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                        if (nameIdx >= 0) name = c.getString(nameIdx)?.takeIf { it.isNotBlank() } ?: name
+                        if (sizeIdx >= 0 && !c.isNull(sizeIdx)) size = c.getLong(sizeIdx)
+                    }
                 }
             }
-            val rawMime = cr.getType(uri)?.trim().orEmpty()
+            val rawMime = runCatching { cr.getType(uri)?.trim().orEmpty() }.getOrDefault("")
             val mime = rawMime.ifBlank { guessMimeFromName(name) }
             val kind = classifyKind(mime, name)
 
@@ -164,14 +166,14 @@ class AttachmentManager(private val context: Context) {
 
     suspend fun listAuthorizedFolderFiles(
         treeUriString: String,
-        maxFiles: Int = 60
+        maxFiles: Int = 100
     ): List<FolderFileEntry> = withContext(Dispatchers.IO) {
         if (treeUriString.isBlank()) return@withContext emptyList()
         val treeUri = runCatching { Uri.parse(treeUriString) }.getOrNull() ?: return@withContext emptyList()
         val results = mutableListOf<FolderFileEntry>()
         runCatching {
             val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-            scanDirectory(treeUri, rootDocId, depth = 0, maxDepth = 2, maxFiles = maxFiles, out = results)
+            scanDirectory(treeUri, rootDocId, depth = 0, maxDepth = 3, maxFiles = maxFiles, out = results)
         }
         results
     }
@@ -223,21 +225,41 @@ class AttachmentManager(private val context: Context) {
         userPrompt: String
     ): Pair<List<FolderFileEntry>, List<ChatAttachment>> = withContext(Dispatchers.IO) {
         if (treeUriString.isBlank()) return@withContext emptyList<FolderFileEntry>() to emptyList()
-        val entries = listAuthorizedFolderFiles(treeUriString, maxFiles = 60)
+        val entries = listAuthorizedFolderFiles(treeUriString, maxFiles = 100)
         if (entries.isEmpty()) return@withContext entries to emptyList()
-        val lowerPrompt = userPrompt.lowercase()
-        val matched = entries.filter { entry ->
-            val fname = entry.displayName.lowercase()
-            fname.length >= 3 && lowerPrompt.contains(fname)
-        }.take(2)
 
-        val loaded = matched.mapNotNull { entry ->
-            val kind = classifyKind(entry.mimeType, entry.displayName)
-            if (kind == AttachmentKind.TEXT || kind == AttachmentKind.BINARY) {
-                loadAttachment(Uri.parse(entry.uriString), fromAuthorizedFolder = true).getOrNull()
-            } else {
-                null
-            }
+        val lowerPrompt = userPrompt.lowercase()
+        val directMatches = entries.filter { entry ->
+            val fname = entry.displayName.lowercase()
+            val stem = fname.substringBeforeLast('.')
+            (fname.length >= 2 && lowerPrompt.contains(fname)) ||
+                (stem.length >= 3 && lowerPrompt.contains(stem))
+        }
+
+        val broadReadKeywords = listOf(
+            "อ่านไฟล์", "ดูไฟล์", "ไฟล์ทั้งหมด", "ในโฟลเดอร์", "ไฟล์ด้านใน", "สรุปไฟล์", "วิเคราะห์ไฟล์",
+            "โค้ด", "โปรเจกต์", "เว็บไซต์", "เว็บ", "html", "css", "js",
+            "read file", "read all", "inspect", "folder", "project", "summarize", "analyze", "code", "website"
+        )
+        val wantsGeneralRead = broadReadKeywords.any { lowerPrompt.contains(it) }
+
+        val targets = if (directMatches.isNotEmpty()) {
+            directMatches.take(5)
+        } else if (wantsGeneralRead) {
+            entries.filter { entry ->
+                val effectiveMime = entry.mimeType.ifBlank { guessMimeFromName(entry.displayName) }
+                val kind = classifyKind(effectiveMime, entry.displayName)
+                kind == AttachmentKind.TEXT ||
+                    kind == AttachmentKind.PDF ||
+                    entry.displayName.lowercase().endsWith(".zip")
+            }.sortedBy { it.sizeBytes.takeIf { s -> s > 0 } ?: Long.MAX_VALUE }
+                .take(5)
+        } else {
+            emptyList()
+        }
+
+        val loaded = targets.mapNotNull { entry ->
+            loadAttachment(Uri.parse(entry.uriString), fromAuthorizedFolder = true).getOrNull()
         }
         entries to loaded
     }
@@ -285,19 +307,37 @@ class AttachmentManager(private val context: Context) {
     private fun summarizeZipEntries(uri: Uri): String? {
         return runCatching {
             val names = mutableListOf<String>()
+            val snippets = mutableListOf<String>()
+            var totalSnippetChars = 0
             context.contentResolver.openInputStream(uri)?.use { raw ->
                 ZipInputStream(raw).use { zis ->
-                    while (names.size < 40) {
+                    while (names.size < 60) {
                         val entry = zis.nextEntry ?: break
                         if (!entry.isDirectory && !entry.name.startsWith("__MACOSX")) {
                             names.add(entry.name)
+                            val kind = classifyKind(guessMimeFromName(entry.name), entry.name)
+                            if (kind == AttachmentKind.TEXT && snippets.size < 6 && totalSnippetChars < 12_000) {
+                                val bytes = readStreamCapped(zis, 4096)
+                                val text = bytes.toString(Charsets.UTF_8).trim().take(2000)
+                                if (text.isNotEmpty()) {
+                                    snippets.add("### ${entry.name}\n$text")
+                                    totalSnippetChars += text.length
+                                }
+                            }
                         }
                         zis.closeEntry()
                     }
                 }
             }
             if (names.isEmpty()) null
-            else "ZIP archive contents (${names.size} files shown):\n" + names.joinToString("\n") { "- $it" }
+            else buildString {
+                appendLine("ZIP archive contents (${names.size} files):")
+                names.forEach { appendLine("- $it") }
+                if (snippets.isNotEmpty()) {
+                    appendLine("\nReadable file excerpts inside ZIP:")
+                    append(snippets.joinToString("\n\n"))
+                }
+            }
         }.getOrNull()
     }
 

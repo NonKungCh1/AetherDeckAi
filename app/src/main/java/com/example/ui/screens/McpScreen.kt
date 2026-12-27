@@ -309,14 +309,28 @@ internal fun McpServerCard(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
-                                    Button(
-                                        onClick = { onOpenUrl(status.authUrl) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.testTag("mcp_open_auth_${server.id}")
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(strings.mcpOpenConnectPage)
+                                        Button(
+                                            onClick = { onOpenUrl(status.authUrl) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.testTag("mcp_open_auth_${server.id}")
+                                        ) {
+                                            Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(strings.mcpOpenConnectPage)
+                                        }
+                                        OutlinedButton(
+                                            onClick = onEdit,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.testTag("mcp_paste_token_${server.id}")
+                                        ) {
+                                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(strings.mcpTokenLabel)
+                                        }
                                     }
                                 }
                             }

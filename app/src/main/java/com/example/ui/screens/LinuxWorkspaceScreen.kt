@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.ClearAll
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Menu
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.local.LinuxLogEntity
 import com.example.data.local.OmniPrefs
+import com.example.data.remote.LinuxWorkspaceEngine
 import com.example.data.remote.VirtualFile
 import com.example.i18n.LocalAppStrings
 import com.example.ui.theme.AmberWarning
@@ -92,7 +94,9 @@ fun LinuxWorkspaceScreen(
     onSaveRemoteConfig: (String, String?) -> Unit,
     onPreviewFile: (String) -> Unit,
     onSaveFile: (String, String) -> Unit,
+    onDeleteFile: (String) -> Unit = {},
     onSetDesktopInstalled: (Boolean) -> Unit,
+    onOpenExternalUrl: (String) -> Unit = {},
     onOpenDrawer: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
@@ -119,6 +123,7 @@ fun LinuxWorkspaceScreen(
                 onPreviewHtml = onPreviewFile,
                 onToggleMode = { onSetMode(if (isRemote) "local" else "remote") },
                 onConfigureRemote = { showRemoteDialog = true },
+                onOpenMintPage = { onOpenExternalUrl(LinuxWorkspaceEngine.LINUX_MINT_EDITION_URL) },
                 onOpenDrawer = onOpenDrawer,
                 onExitToTerminal = { selectedTab = 0 },
                 onUninstallDesktop = {
@@ -412,6 +417,14 @@ fun LinuxWorkspaceScreen(
                                                 Text(strings.tabPreview)
                                             }
                                         }
+                                        IconButton(onClick = { onDeleteFile(file.path) }) {
+                                            Icon(
+                                                Icons.Outlined.DeleteOutline,
+                                                contentDescription = strings.delete,
+                                                tint = RoseError,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -446,7 +459,9 @@ fun LinuxWorkspaceScreen(
                 3 -> {
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         DesktopInstallCard(
-                            onInstalled = { onSetDesktopInstalled(true) }
+                            onInstalled = { onSetDesktopInstalled(true) },
+                            onOpenMintPage = { onOpenExternalUrl(LinuxWorkspaceEngine.LINUX_MINT_EDITION_URL) },
+                            onConfigureRemote = { showRemoteDialog = true }
                         )
                     }
                 }
