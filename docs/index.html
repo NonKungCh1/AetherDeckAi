@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#060A0E" />
+  <title>AetherDeckAi — ดาวน์โหลด AI Workspace สำหรับ Android และคอมพิวเตอร์</title>
+  <meta name="description" content="ดาวน์โหลด AetherDeckAi แอปแชท AI แบบ Multi-Provider BYOK พร้อม Model Groups, MCP, Skills, Linux Workspace และระบบอัปเดตอัตโนมัติ" />
+  <link rel="icon" type="image/png" href="./assets/logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Thai:wght@300;400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow--top" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow--mid" aria-hidden="true"></div>
+
+  <!-- Navbar -->
+  <header class="site-header" id="top">
+    <div class="container nav-inner">
+      <a href="#top" class="brand" aria-label="AetherDeckAi Home">
+        <img src="./assets/logo.png" alt="AetherDeckAi Logo" class="brand__logo" width="38" height="38" />
+        <span class="brand__text">
+          <strong class="brand__name">AetherDeckAi</strong>
+          <span class="brand__meta" data-i18n="brandBy">โดย NonKungCh</span>
+        </span>
+      </a>
+
+      <nav class="nav-links" id="navLinks" aria-label="Main navigation">
+        <a href="#download" data-i18n="navDownload">ดาวน์โหลด</a>
+        <a href="#features" data-i18n="navFeatures">ฟีเจอร์</a>
+        <a href="#desktop" data-i18n="navDesktop">เวอร์ชันคอม</a>
+        <a href="#releases" data-i18n="navReleases">อัปเดตล่าสุด</a>
+        <a href="#install" data-i18n="navInstall">วิธีติดตั้ง</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button type="button" class="lang-toggle" id="langToggle" aria-label="Switch language">
+          <span id="langLabel">TH / EN</span>
+        </button>
+        <a href="#download" class="btn btn--primary btn--sm nav-cta" data-i18n="navCta">รับ APK</a>
+        <button type="button" class="menu-toggle" id="menuToggle" aria-label="Toggle menu" aria-expanded="false" aria-controls="navLinks">
+          <span></span>
+          <span></span>
+          <span></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="hero__backdrop" aria-hidden="true">
+        <img src="./assets/hero-bg.jpg" alt="" class="hero__bg-img" />
+        <div class="hero__scrim"></div>
+      </div>
+
+      <div class="container hero__grid">
+        <div class="hero__content">
+          <div class="status-badge">
+            <span class="status-dot"></span>
+            <span id="heroVersionBadge">v1.9.0-bata • Android APK</span>
+          </div>
+
+          <h1 class="hero__title">
+            <span data-i18n="heroTitleLead">สตูดิโอ AI ส่วนตัว</span><br />
+            <span class="text-gradient" data-i18n="heroTitleAccent">ครบจบในเครื่องเดียว</span>
+          </h1>
+
+          <p class="hero__subtitle" data-i18n="heroSubtitle">
+            รวมโมเดล AI ชั้นนำไว้ในที่เดียว รองรับการคิดร่วมกันเป็นกลุ่ม เชื่อมต่อ MCP, นำเข้าสกิล, Linux Workspace และซิงก์ข้อมูลแบบเข้ารหัส — พร้อมขยายสู่คอมพิวเตอร์ในอนาคตในคลังเดียวกัน
+          </p>
+
+          <div class="hero__actions">
+            <a href="#download" class="btn btn--primary btn--lg" id="heroDownloadBtn">
+              <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 0 1 1.4-1.42L11 13.59V4a1 1 0 0 1 1-1Zm-7 15a1 1 0 0 1 1 1v1h12v-1a1 1 0 1 1 2 0v2a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1Z" fill="currentColor"/></svg>
+              <span data-i18n="heroDownloadCta">ดาวน์โหลดสำหรับ Android</span>
+            </a>
+            <a href="#desktop" class="btn btn--ghost btn--lg">
+              <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5v2h3a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2h3v-2H6a2 2 0 0 1-2-2V5Zm2 0v10h12V5H6Z" fill="currentColor"/></svg>
+              <span data-i18n="heroDesktopCta">เวอร์ชันคอม (เร็วๆ นี้)</span>
+            </a>
+          </div>
+
+          <div class="hero__stats">
+            <div class="stat">
+              <strong id="heroReleaseCount">v1.9.0</strong>
+              <span data-i18n="statVersion">เวอร์ชันปัจจุบัน</span>
+            </div>
+            <div class="stat-divider" aria-hidden="true"></div>
+            <div class="stat">
+              <strong>9+</strong>
+              <span data-i18n="statProviders">ผู้ให้บริการ AI</span>
+            </div>
+            <div class="stat-divider" aria-hidden="true"></div>
+            <div class="stat">
+              <strong>AES-256</strong>
+              <span data-i18n="statSecurity">ซิงก์แบบเข้ารหัส</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero__visual">
+          <div class="showcase-card">
+            <div class="showcase-card__glow" aria-hidden="true"></div>
+            <div class="showcase-card__header">
+              <img src="./assets/logo.png" alt="AetherDeckAi App Icon" class="showcase-icon" width="96" height="96" />
+              <div>
+                <div class="showcase-title">AetherDeckAi</div>
+                <div class="showcase-sub" data-i18n="showcaseSub">Multi-Model AI Deck</div>
+              </div>
+              <span class="chip chip--green" id="showcaseStatusChip">BETA</span>
+            </div>
+
+            <div class="showcase-terminal" aria-label="Feature preview">
+              <div class="terminal-bar">
+                <span class="dot dot--r"></span>
+                <span class="dot dot--y"></span>
+                <span class="dot dot--g"></span>
+                <span class="terminal-title">aetherdeck://workspace</span>
+              </div>
+              <div class="terminal-body">
+                <div><span class="t-prompt">$</span> <span class="t-cmd">deck status --platform all</span></div>
+                <div class="t-out"><span class="t-ok">✓</span> android-apk  <span class="t-ver" id="termVersion">v1.9.0-bata</span>  [ready]</div>
+                <div class="t-out"><span class="t-ok">✓</span> model-group  <span class="t-muted">multi-agent synth</span></div>
+                <div class="t-out"><span class="t-ok">✓</span> mcp-skills   <span class="t-muted">.md / .zip / github</span></div>
+                <div class="t-out"><span class="t-wait">◐</span> desktop-app  <span class="t-muted">win / mac / linux soon</span></div>
+              </div>
+            </div>
+
+            <div class="showcase-tags">
+              <span class="mini-tag">Android APK</span>
+              <span class="mini-tag">BYOK</span>
+              <span class="mini-tag">MCP Ready</span>
+              <span class="mini-tag">Offline First</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download Hub Section -->
+    <section class="section" id="download">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="dlEyebrow">ศูนย์ดาวน์โหลด</span>
+          <h2 class="section-title" data-i18n="dlTitle">เลือกแพลตฟอร์มของคุณ</h2>
+          <p class="section-desc" data-i18n="dlDesc">
+            ดึงไฟล์ APK ล่าสุดโดยตรงจาก GitHub Releases อัตโนมัติ พร้อมตรวจสอบขนาดไฟล์และค่า SHA-256 ก่อนติดตั้ง
+          </p>
+        </div>
+
+        <!-- Repo status / live source bar -->
+        <div class="source-bar" id="sourceBar">
+          <div class="source-bar__info">
+            <span class="source-dot" id="sourceDot"></span>
+            <span id="sourceStatusText" data-i18n="sourceConnecting">กำลังตรวจสอบไฟล์อัปเดตล่าสุด...</span>
+          </div>
+          <div class="source-bar__controls">
+            <button type="button" class="btn btn--outline btn--xs" id="toggleRepoFormBtn" data-i18n="sourceConfigBtn">ตั้งค่า Repo GitHub</button>
+            <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn--ghost btn--xs hidden" id="openGithubRepoBtn" data-i18n="openRepoBtn">เปิด GitHub</a>
+          </div>
+        </div>
+
+        <form class="repo-form hidden" id="repoConfigForm">
+          <label for="repoInput" data-i18n="repoFormLabel">ระบุ GitHub Repo (owner/repo) เพื่อดึงไฟล์ APK อัตโนมัติ</label>
+          <div class="repo-form__row">
+            <input type="text" id="repoInput" placeholder="เช่น NonKungCh/AetherDeckAi" autocomplete="off" spellcheck="false" />
+            <button type="submit" class="btn btn--primary btn--sm" data-i18n="repoSaveBtn">เชื่อมต่อ</button>
+            <button type="button" class="btn btn--ghost btn--sm" id="repoClearBtn" data-i18n="repoResetBtn">ล้างค่า</button>
+          </div>
+          <p class="repo-form__hint" id="repoFormHint" data-i18n="repoFormHint">
+            หากเปิดเว็บผ่าน GitHub Pages ระบบจะตรวจจับชื่อ repo ให้อัตโนมัติทันที
+          </p>
+        </form>
+
+        <!-- Primary Android Download Card -->
+        <div class="download-grid">
+          <article class="dl-card dl-card--featured">
+            <div class="dl-card__top">
+              <div class="platform-icon platform-icon--android" aria-hidden="true">
+                <svg viewBox="0 0 24 24" class="icon-lg"><path d="M17.6 9.48l1.84-3.18a.63.63 0 0 0-.23-.86.63.63 0 0 0-.86.23l-1.88 3.24a11.46 11.46 0 0 0-8.94 0L5.65 5.67a.63.63 0 0 0-.86-.23.63.63 0 0 0-.23.86L6.4 9.48A10.78 10.78 0 0 0 1 18h22a10.78 10.78 0 0 0-5.4-8.52ZM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z" fill="currentColor"/></svg>
+              </div>
+              <div class="dl-card__meta">
+                <div class="dl-card__title-row">
+                  <h3>Android APK</h3>
+                  <span class="chip chip--green" id="androidReleaseType">PRE-RELEASE</span>
+                </div>
+                <p id="androidSubtitle" data-i18n="androidSubtitle">ติดตั้งโดยตรงบนมือถือและแท็บเล็ต Android 7.0 ขึ้นไป</p>
+              </div>
+            </div>
+
+            <div class="dl-specs">
+              <div class="spec-item">
+                <span data-i18n="specVersion">เวอร์ชัน</span>
+                <strong id="androidVersion">1.9.0-bata</strong>
+              </div>
+              <div class="spec-item">
+                <span data-i18n="specFile">ชื่อไฟล์</span>
+                <strong class="mono" id="androidFileName">AetherDeckAi-1.9.0-bata.apk</strong>
+              </div>
+              <div class="spec-item">
+                <span data-i18n="specSize">ขนาดไฟล์</span>
+                <strong id="androidFileSize">~30 MB</strong>
+              </div>
+              <div class="spec-item">
+                <span data-i18n="specUpdated">อัปเดตเมื่อ</span>
+                <strong id="androidReleaseDate">2026-12-27</strong>
+              </div>
+            </div>
+
+            <div class="checksum-box" id="checksumBox">
+              <span class="checksum-label">SHA-256</span>
+              <code class="checksum-value" id="androidSha256">dcf98d0f7b71548b56dde64e053f3437127774c89a4748bd998eb2d87c73cda4</code>
+              <button type="button" class="copy-btn" id="copyShaBtn" data-i18n="copyBtn">คัดลอก</button>
+            </div>
+
+            <div class="dl-card__actions">
+              <a href="./downloads/AetherDeckAi-1.9.0-bata.apk" class="btn btn--primary btn--lg btn--full" id="androidDownloadBtn" download>
+                <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 0 1 1.4-1.42L11 13.59V4a1 1 0 0 1 1-1Zm-7 15a1 1 0 0 1 1 1v1h12v-1a1 1 0 1 1 2 0v2a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1Z" fill="currentColor"/></svg>
+                <span id="androidDownloadLabel" data-i18n="androidDownloadBtn">ดาวน์โหลด APK ล่าสุด</span>
+              </a>
+              <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn--outline btn--lg hidden" id="androidReleasePageBtn" data-i18n="releaseNotesBtn">หน้า Release</a>
+            </div>
+            <p class="dl-card__note" id="androidDownloadNote" data-i18n="androidDownloadNote">
+              ไฟล์อัปเดตเชื่อมต่อกับ GitHub Releases อัตโนมัติ และแจ้งเตือนภายในแอปได้ในเมนูตั้งค่า
+            </p>
+          </article>
+
+          <!-- Desktop App Roadmap / Auto-Active Card -->
+          <article class="dl-card dl-card--desktop" id="desktop">
+            <div class="dl-card__top">
+              <div class="platform-icon platform-icon--desktop" aria-hidden="true">
+                <svg viewBox="0 0 24 24" class="icon-lg"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5v2h3a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2h3v-2H6a2 2 0 0 1-2-2V5Zm2 0v10h12V5H6Z" fill="currentColor"/></svg>
+              </div>
+              <div class="dl-card__meta">
+                <div class="dl-card__title-row">
+                  <h3 data-i18n="desktopCardTitle">AetherDeckAi Desktop</h3>
+                  <span class="chip chip--muted" id="desktopStatusChip" data-i18n="comingSoon">เร็วๆ นี้</span>
+                </div>
+                <p data-i18n="desktopCardDesc">
+                  กำลังพัฒนาเวอร์ชันคอมพิวเตอร์ลงใน Git Repo เดียวกัน — เมื่อปล่อยไฟล์ติดตั้งบน GitHub Releases ปุ่มดาวน์โหลดด้านล่างจะเปิดใช้งานอัตโนมัติ
+                </p>
+              </div>
+            </div>
+
+            <div class="desktop-platforms" id="desktopPlatforms">
+              <div class="desktop-row" data-os="windows">
+                <div class="desktop-row__info">
+                  <strong>Windows</strong>
+                  <span>.exe / .msi (x64)</span>
+                </div>
+                <a class="btn btn--outline btn--sm desktop-dl-btn disabled" aria-disabled="true" data-i18n="comingSoon">เร็วๆ นี้</a>
+              </div>
+              <div class="desktop-row" data-os="macos">
+                <div class="desktop-row__info">
+                  <strong>macOS</strong>
+                  <span>.dmg (Apple Silicon / Intel)</span>
+                </div>
+                <a class="btn btn--outline btn--sm desktop-dl-btn disabled" aria-disabled="true" data-i18n="comingSoon">เร็วๆ นี้</a>
+              </div>
+              <div class="desktop-row" data-os="linux">
+                <div class="desktop-row__info">
+                  <strong>Linux</strong>
+                  <span>.AppImage / .deb</span>
+                </div>
+                <a class="btn btn--outline btn--sm desktop-dl-btn disabled" aria-disabled="true" data-i18n="comingSoon">เร็วๆ นี้</a>
+              </div>
+            </div>
+
+            <div class="desktop-roadmap">
+              <div class="roadmap-item">
+                <span class="t-ok">●</span>
+                <span data-i18n="roadmap1">ซิงก์แชท การตั้งค่า และ API Keys ข้ามมือถือ–คอมแบบเข้ารหัส</span>
+              </div>
+              <div class="roadmap-item">
+                <span class="t-ok">●</span>
+                <span data-i18n="roadmap2">โครงสร้าง Git Monorepo เดียวกัน อัปเดตหน้าเว็บและไฟล์ติดตั้งพร้อมกัน</span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features Bento Grid -->
+    <section class="section section--alt" id="features">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="featEyebrow">ความสามารถหลัก</span>
+          <h2 class="section-title" data-i18n="featTitle">ออกแบบมาเพื่อผู้ใช้สายจริงจัง</h2>
+          <p class="section-desc" data-i18n="featDesc">
+            ใช้งาน API Key ของคุณเองอย่างปลอดภัย ปรับแต่งเวิร์กโฟลว์ AI ได้เต็มที่ทั้งออนไลน์และออฟไลน์
+          </p>
+        </div>
+
+        <div class="bento-grid">
+          <div class="feature-card feature-card--wide">
+            <div class="feature-icon" aria-hidden="true">⌘</div>
+            <h3 data-i18n="feat1Title">Multi-Provider BYOK</h3>
+            <p data-i18n="feat1Desc">รองรับ OpenAI, Gemini, DeepSeek, Grok, Qwen, Kimi, Opencode, Antigravity และ Ollama ในเครื่อง พร้อมดึงรายชื่อโมเดลสด</p>
+          </div>
+          <div class="feature-card">
+            <div class="feature-icon" aria-hidden="true">◈</div>
+            <h3 data-i18n="feat2Title">Model Groups</h3>
+            <p data-i18n="feat2Desc">ตั้งกลุ่มให้ AI หลายตัวช่วยกันคิด วิเคราะห์ และให้โมเดลหลักสังเคราะห์คำตอบที่ดีที่สุด</p>
+          </div>
+          <div class="feature-card">
+            <div class="feature-icon" aria-hidden="true">⚡</div>
+            <h3 data-i18n="feat3Title">MCP & Custom Skills</h3>
+            <p data-i18n="feat3Desc">เชื่อมเซิร์ฟเวอร์ MCP และเพิ่มสกิลได้เองผ่านไฟล์ .md, .zip หรือลิงก์จาก GitHub</p>
+          </div>
+          <div class="feature-card">
+            <div class="feature-icon" aria-hidden="true">&gt;_</div>
+            <h3 data-i18n="feat4Title">Linux Workspace</h3>
+            <p data-i18n="feat4Desc">รันคำสั่ง จัดการไฟล์ และดูตัวอย่าง HTML Preview แบบปลอดภัยได้ทันทีจากหน้าแชท</p>
+          </div>
+          <div class="feature-card feature-card--wide">
+            <div class="feature-icon" aria-hidden="true">🔒</div>
+            <h3 data-i18n="feat5Title">ซิงก์ข้ามอุปกรณ์แบบเข้ารหัส</h3>
+            <p data-i18n="feat5Desc">เข้าสู่ระบบ Google เพื่อจำประวัติแชท การตั้งค่า กลุ่มโมเดล และ API Key ที่เข้ารหัส AES-256-GCM ไว้บนเครื่องของคุณ</p>
+          </div>
+          <div class="feature-card">
+            <div class="feature-icon" aria-hidden="true">↻</div>
+            <h3 data-i18n="feat6Title">แจ้งเตือนและอัปเดตในแอป</h3>
+            <p data-i18n="feat6Desc">เช็กเวอร์ชันใหม่จาก GitHub Releases แจ้งเตือนทันที และดาวน์โหลดติดตั้งจากหน้าตั้งค่า</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Releases History -->
+    <section class="section" id="releases">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="relEyebrow">บันทึกการอัปเดต</span>
+          <h2 class="section-title" data-i18n="relTitle">ประวัติเวอร์ชันและไฟล์ดาวน์โหลด</h2>
+        </div>
+
+        <div class="releases-list" id="releasesList">
+          <div class="release-item">
+            <div class="release-item__head">
+              <div>
+                <span class="release-tag">v1.9.0-bata</span>
+                <span class="chip chip--green">LATEST</span>
+              </div>
+              <span class="release-date">2026-12-27</span>
+            </div>
+            <p class="release-notes" data-i18n="relDefaultNotes">
+              เพิ่มระบบแจ้งเตือนอัปเดตเวอร์ชันใหม่ ตรวจสอบ GitHub Releases ดาวน์โหลดและติดตั้ง APK จากหน้าตั้งค่า พร้อมตรวจสอบสิทธิ์ติดตั้งแอปภายนอก และอัปเกรดเป็น 1.9.0-bata
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Install Guide -->
+    <section class="section section--alt" id="install">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="insEyebrow">คู่มือการติดตั้ง</span>
+          <h2 class="section-title" data-i18n="insTitle">ติดตั้ง APK บน Android ใน 3 ขั้นตอน</h2>
+        </div>
+
+        <div class="steps-grid">
+          <div class="step-card">
+            <span class="step-num">01</span>
+            <h3 data-i18n="step1Title">ดาวน์โหลดไฟล์ APK</h3>
+            <p data-i18n="step1Desc">กดปุ่ม “ดาวน์โหลด APK ล่าสุด” ด้านบน และรอจนดาวน์โหลดไฟล์เสร็จสมบูรณ์</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">02</span>
+            <h3 data-i18n="step2Title">อนุญาตติดตั้งแอปภายนอก</h3>
+            <p data-i18n="step2Desc">เปิดไฟล์ที่ดาวน์โหลด หากระบบถามให้เปิดสิทธิ์ “ติดตั้งแอปที่ไม่รู้จัก” สำหรับเบราว์เซอร์หรือตัวจัดการไฟล์</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">03</span>
+            <h3 data-i18n="step3Title">เปิดแอปและตั้งค่าอัปเดต</h3>
+            <p data-i18n="step3Desc">เข้าหน้าตั้งค่าใน AetherDeckAi → กรอกชื่อคลัง GitHub เพื่อรับแจ้งเตือนและกดอัปเดตเวอร์ชันใหม่ได้ทันที</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="./assets/logo.png" alt="AetherDeckAi" width="28" height="28" />
+        <span><strong>AetherDeckAi</strong> • <span data-i18n="footerBy">สร้างโดย NonKungCh</span></span>
+      </div>
+      <div class="footer-links">
+        <a href="#download" data-i18n="navDownload">ดาวน์โหลด</a>
+        <a href="#desktop" data-i18n="navDesktop">เวอร์ชันคอม</a>
+        <a href="#releases" data-i18n="navReleases">อัปเดตล่าสุด</a>
+      </div>
+      <p class="footer-copy" id="footerCopy">© 2026 AetherDeckAi • v1.9.0-bata</p>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="./config.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

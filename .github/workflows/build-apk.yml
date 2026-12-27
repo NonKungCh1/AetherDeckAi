@@ -43,8 +43,12 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon
 
-      - name: Rename APK with version
-        run: cp app/build/outputs/apk/debug/app-debug.apk AetherDeckAi-1.9.0-bata.apk
+      - name: Rename APK with version and compute SHA-256
+        id: apk_meta
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk AetherDeckAi-1.9.0-bata.apk
+          SHA=$(sha256sum AetherDeckAi-1.9.0-bata.apk | awk '{print $1}')
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -58,4 +62,7 @@ jobs:
           tag_name: v1.9.0-bata
           name: AetherDeckAi 1.9.0-bata
           prerelease: true
+          body: |
+            AetherDeckAi 1.9.0-bata for Android
+            SHA-256: `${{ steps.apk_meta.outputs.sha256 }}`
           files: AetherDeckAi-1.9.0-bata.apk
