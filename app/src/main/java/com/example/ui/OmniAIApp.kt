@@ -89,6 +89,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.SkyCyan
 import com.example.ui.theme.TerminalEmerald
 import com.example.ui.viewmodel.OmniViewModel
+import com.example.ui.viewmodel.UpdateUiState
 import kotlinx.coroutines.launch
 
 enum class OmniDestination(
@@ -127,6 +128,10 @@ fun OmniAIApp(viewModel: OmniViewModel) {
     val authorizedFolderFiles by viewModel.authorizedFolderFiles.collectAsStateWithLifecycle()
     val isImportingSkill by viewModel.isImportingSkill.collectAsStateWithLifecycle()
     val prefsLoaded by viewModel.prefsLoaded.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val hasAppUpdate = updateState is UpdateUiState.Available ||
+        updateState is UpdateUiState.Downloading ||
+        updateState is UpdateUiState.ReadyToInstall
 
     val strings = remember(prefs.language) { stringsFor(prefs.language) }
     var currentTabRoute by rememberSaveable { mutableStateOf(OmniDestination.CHAT.route) }
@@ -372,6 +377,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                             icon = if (currentTab == OmniDestination.SETTINGS) Icons.Filled.Settings else Icons.Outlined.Settings,
                             label = strings.navSettings,
                             selected = currentTab == OmniDestination.SETTINGS,
+                            badgeText = if (hasAppUpdate) strings.updateDrawerBadge else null,
                             onClick = {
                                 setTab(OmniDestination.SETTINGS)
                                 scope.launch { drawerState.close() }
@@ -638,7 +644,19 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         },
                                         onRevokeFolderAccess = {
                                             viewModel.revokeAuthorizedFolder(strings.folderRevokedMsg)
-                                        }
+                                        },
+                                        updateState = updateState,
+                                        onSaveUpdateRepo = { repo ->
+                                            viewModel.setUpdateRepoUrl(
+                                                repo,
+                                                strings.updateRepoSavedMsg,
+                                                strings.updateRepoInvalidMsg
+                                            )
+                                        },
+                                        onCheckUpdates = { viewModel.checkForAppUpdates(manual = true) },
+                                        onDownloadAndInstallUpdate = viewModel::downloadAndInstallUpdate,
+                                        onInstallDownloadedApk = viewModel::installDownloadedApk,
+                                        onOpenExternalUrl = viewModel::openExternalUrl
                                     )
                                 }
                     }
@@ -715,6 +733,7 @@ private fun DrawerShortcutRow(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    badgeText: String? = null,
     testTag: String? = null
 ) {
     Surface(
@@ -740,8 +759,23 @@ private fun DrawerShortcutRow(
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
             )
+            if (!badgeText.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(99.dp),
+                    color = SkyCyan.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.5f))
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SkyCyan,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
         }
     }
 }

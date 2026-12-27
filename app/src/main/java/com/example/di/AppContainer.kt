@@ -7,6 +7,7 @@ import com.example.data.local.AttachmentManager
 import com.example.data.local.OmniDatabase
 import com.example.data.local.SecureKeyVault
 import com.example.data.remote.AiClient
+import com.example.data.remote.AppUpdateManager
 import com.example.data.remote.LinuxWorkspaceEngine
 import com.example.data.remote.McpClient
 import com.example.data.remote.NetworkMonitor
@@ -25,5 +26,6 @@ class AppContainer(context: Context) {
     val linuxEngine: LinuxWorkspaceEngine = LinuxWorkspaceEngine()
     val attachmentManager: AttachmentManager = AttachmentManager(appContext)
     val skillImporter: SkillImporter = SkillImporter(appContext)
+    val appUpdateManager: AppUpdateManager = AppUpdateManager(appContext)
     val cloudSync: CloudSyncRepository = CloudSyncRepository(appContext, database, preferences, keyVault)
 }

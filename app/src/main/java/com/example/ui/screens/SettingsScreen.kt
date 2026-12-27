@@ -96,6 +96,8 @@ import com.example.data.sync.onGoogleSignInClicked
 import com.example.data.sync.performSignOut
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
+import com.example.data.remote.AppReleaseInfo
+import com.example.ui.components.AppUpdateSettingsCard
 import com.example.ui.components.OmniLogoAvatar
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AmberWarning
@@ -104,7 +106,9 @@ import com.example.ui.theme.SkyCyan
 import com.example.ui.theme.TerminalEmerald
 import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.TestStatus
+import com.example.ui.viewmodel.UpdateUiState
 import com.google.firebase.auth.FirebaseUser
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -131,7 +135,13 @@ fun SettingsScreen(
     onShowMessage: (String) -> Unit,
     authorizedFolderFileCount: Int = 0,
     onGrantFolderAccess: (Uri) -> Unit = {},
-    onRevokeFolderAccess: () -> Unit = {}
+    onRevokeFolderAccess: () -> Unit = {},
+    updateState: UpdateUiState = UpdateUiState.Idle,
+    onSaveUpdateRepo: (String) -> Unit = {},
+    onCheckUpdates: () -> Unit = {},
+    onDownloadAndInstallUpdate: (AppReleaseInfo, () -> Unit) -> Unit = { _, _ -> },
+    onInstallDownloadedApk: (File, () -> Unit) -> Unit = { _, _ -> },
+    onOpenExternalUrl: (String) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -786,6 +796,20 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            // 3.5 App Updates & External Install Permission Card
+            item(key = "app_updates") {
+                AppUpdateSettingsCard(
+                    prefs = prefs,
+                    updateState = updateState,
+                    isOnline = isOnline,
+                    onSaveRepo = onSaveUpdateRepo,
+                    onCheckUpdates = onCheckUpdates,
+                    onDownloadAndInstall = onDownloadAndInstallUpdate,
+                    onInstallApk = onInstallDownloadedApk,
+                    onOpenUrl = onOpenExternalUrl
+                )
             }
 
             // 4. Security & About OmniAI Card

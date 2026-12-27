@@ -316,6 +316,37 @@ interface OmniStrings {
     val permNotifSettingsDenied: String
     val permNotifSettingsEnableBtn: String
     val permNotifOpenSettingsBtn: String
+
+    // App Updates & Unknown Apps Install Permission
+    val updateCardTitle: String
+    val updateCurrentVersionLabel: String
+    val updateRepoLabel: String
+    val updateRepoHint: String
+    val updateSaveRepoBtn: String
+    val updateCheckBtn: String
+    val updateCheckingLabel: String
+    val updateUpToDateLabel: String
+    val updateAvailableBadge: String
+    val updateNewVersionTitle: String
+    val updateDownloadInstallBtn: String
+    val updateInstallNowBtn: String
+    val updateDownloadingLabel: String
+    val updateOpenReleaseBtn: String
+    val updateNoRepoHint: String
+    val updateNoApkAssetHint: String
+    val updateLastCheckedLabel: String
+    val updateNeverCheckedLabel: String
+    val updateRepoSavedMsg: String
+    val updateRepoInvalidMsg: String
+    val updateInstallPermTitle: String
+    val updateInstallPermGranted: String
+    val updateInstallPermDenied: String
+    val updateInstallPermBtn: String
+    val updateInstallDialogTitle: String
+    val updateInstallDialogBody: String
+    val updateInstallDialogConfirm: String
+    val updateDrawerBadge: String
+    val updatePolicyNote: String
 }
 
 object ThaiStrings : OmniStrings {
@@ -493,7 +524,7 @@ object ThaiStrings : OmniStrings {
     override val themeLight = "โหมดสว่าง"
     override val themeSystem = "ตามระบบ"
     override val aboutDesc = "แอปแชท AI แบบ Multi-Provider BYOK พร้อม MCP, ระบบสกิล, Linux Workspace และโหมดออฟไลน์ในเครื่อง"
-    override val versionLabel = "เวอร์ชัน 1.8.0-bata"
+    override val versionLabel = "เวอร์ชัน 1.9.0-bata"
     override val securitySummaryTitle = "ความปลอดภัยและข้อมูลส่วนตัว"
     override val securitySummaryBody = "API Keys และ Token ทั้งหมดถูกเข้ารหัสด้วย Android Keystore บนเครื่องเท่านั้น และหน้าต่าง Preview ปิดการเข้าถึงไฟล์ระบบและสคริปต์ภายนอก"
 
@@ -610,6 +641,36 @@ object ThaiStrings : OmniStrings {
     override val permNotifSettingsDenied = "ยังไม่ได้รับอนุญาต — เปิดสิทธิ์เพื่อให้แอปแจ้งเตือนได้"
     override val permNotifSettingsEnableBtn = "ขอสิทธิ์แจ้งเตือน"
     override val permNotifOpenSettingsBtn = "เปิดตั้งค่าระบบ"
+
+    override val updateCardTitle = "อัปเดตแอป"
+    override val updateCurrentVersionLabel = "เวอร์ชันปัจจุบัน"
+    override val updateRepoLabel = "คลัง GitHub สำหรับอัปเดต (owner/repo)"
+    override val updateRepoHint = "เช่น NonKungCh/AetherDeckAi"
+    override val updateSaveRepoBtn = "บันทึก"
+    override val updateCheckBtn = "ตรวจสอบอัปเดต"
+    override val updateCheckingLabel = "กำลังตรวจสอบเวอร์ชันใหม่..."
+    override val updateUpToDateLabel = "คุณใช้เวอร์ชันล่าสุดแล้ว"
+    override val updateAvailableBadge = "มีอัปเดต"
+    override val updateNewVersionTitle = "พบเวอร์ชันใหม่"
+    override val updateDownloadInstallBtn = "ดาวน์โหลดและอัปเดต"
+    override val updateInstallNowBtn = "ติดตั้งอัปเดตเลย"
+    override val updateDownloadingLabel = "กำลังดาวน์โหลด APK..."
+    override val updateOpenReleaseBtn = "เปิดหน้า Release"
+    override val updateNoRepoHint = "ระบุชื่อคลัง GitHub (owner/repo) เพื่อตรวจสอบอัปเดตอัตโนมัติ"
+    override val updateNoApkAssetHint = "ไม่พบไฟล์ .apk ใน Release นี้ กรุณาเปิดหน้า Release เพื่อดาวน์โหลด"
+    override val updateLastCheckedLabel = "ตรวจล่าสุด"
+    override val updateNeverCheckedLabel = "ยังไม่เคยตรวจสอบ"
+    override val updateRepoSavedMsg = "บันทึกแหล่งอัปเดตแล้ว"
+    override val updateRepoInvalidMsg = "รูปแบบไม่ถูกต้อง กรุณาใส่ owner/repo หรือลิงก์ GitHub"
+    override val updateInstallPermTitle = "สิทธิ์ติดตั้งแอปภายนอก"
+    override val updateInstallPermGranted = "อนุญาตแล้ว — พร้อมติดตั้งไฟล์อัปเดต APK"
+    override val updateInstallPermDenied = "ยังไม่ได้รับอนุญาต — ต้องเปิดสิทธิ์ก่อนอัปเดตจาก APK"
+    override val updateInstallPermBtn = "อนุญาตการติดตั้ง"
+    override val updateInstallDialogTitle = "ต้องอนุญาตติดตั้งแอปภายนอก"
+    override val updateInstallDialogBody = "เพื่อให้อัปเดตแอป AetherDeckAi จากไฟล์ APK ได้ กรุณาเปิดสิทธิ์ \"ติดตั้งแอปที่ไม่รู้จัก\" ในหน้าตั้งค่าของ Android แล้วกลับมาแตะติดตั้งอีกครั้ง"
+    override val updateInstallDialogConfirm = "ไปหน้าตั้งค่า"
+    override val updateDrawerBadge = "ใหม่"
+    override val updatePolicyNote = "หมายเหตุ: การอัปเดตด้วยไฟล์ APK ภายนอกเหมาะสำหรับเวอร์ชันที่ติดตั้งจาก GitHub Releases"
 }
 
 object EnglishStrings : OmniStrings {
@@ -787,7 +848,7 @@ object EnglishStrings : OmniStrings {
     override val themeLight = "Light"
     override val themeSystem = "System"
     override val aboutDesc = "Multi-provider BYOK AI chat studio featuring MCP connections, installable skills, Linux Workspace, and offline-first storage."
-    override val versionLabel = "Version 1.8.0-bata"
+    override val versionLabel = "Version 1.9.0-bata"
     override val securitySummaryTitle = "Privacy & Safeguards"
     override val securitySummaryBody = "All API keys and tokens are encrypted with Android Keystore on-device only. HTML Preview runs sandboxed with file and script restrictions."
 
@@ -904,6 +965,36 @@ object EnglishStrings : OmniStrings {
     override val permNotifSettingsDenied = "Not allowed yet — enable to receive alerts."
     override val permNotifSettingsEnableBtn = "Enable Alerts"
     override val permNotifOpenSettingsBtn = "System Settings"
+
+    override val updateCardTitle = "App Updates"
+    override val updateCurrentVersionLabel = "Current version"
+    override val updateRepoLabel = "GitHub update repo (owner/repo)"
+    override val updateRepoHint = "e.g. NonKungCh/AetherDeckAi"
+    override val updateSaveRepoBtn = "Save"
+    override val updateCheckBtn = "Check for Updates"
+    override val updateCheckingLabel = "Checking for newer releases..."
+    override val updateUpToDateLabel = "You are on the latest version"
+    override val updateAvailableBadge = "Update"
+    override val updateNewVersionTitle = "New version available"
+    override val updateDownloadInstallBtn = "Download & Update"
+    override val updateInstallNowBtn = "Install Update"
+    override val updateDownloadingLabel = "Downloading APK..."
+    override val updateOpenReleaseBtn = "Open Release Page"
+    override val updateNoRepoHint = "Enter a GitHub repo (owner/repo) to enable update checks."
+    override val updateNoApkAssetHint = "No .apk asset found in this release. Open the release page to download."
+    override val updateLastCheckedLabel = "Last checked"
+    override val updateNeverCheckedLabel = "Never checked"
+    override val updateRepoSavedMsg = "Update source saved"
+    override val updateRepoInvalidMsg = "Invalid format. Use owner/repo or a GitHub URL."
+    override val updateInstallPermTitle = "Install Unknown Apps"
+    override val updateInstallPermGranted = "Allowed — ready to install downloaded APK updates"
+    override val updateInstallPermDenied = "Not allowed — enable permission before installing APK updates"
+    override val updateInstallPermBtn = "Allow Installs"
+    override val updateInstallDialogTitle = "External Install Permission Required"
+    override val updateInstallDialogBody = "To update AetherDeckAi from a downloaded APK, please enable \"Install unknown apps\" in Android settings, then return and tap install."
+    override val updateInstallDialogConfirm = "Open Settings"
+    override val updateDrawerBadge = "New"
+    override val updatePolicyNote = "Note: In-app APK updates are intended for builds distributed via GitHub Releases."
 }
 
 fun stringsFor(language: AppLanguage): OmniStrings =

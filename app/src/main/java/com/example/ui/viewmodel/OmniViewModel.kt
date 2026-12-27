@@ -16,11 +16,16 @@ import com.example.data.local.OmniPrefs
 import com.example.data.local.ProviderConfigEntity
 import com.example.data.local.SecureKeyVault
 import com.example.data.local.SkillEntity
+import com.example.BuildConfig
+import com.example.data.remote.AppReleaseInfo
+import com.example.data.remote.AppUpdateManager
 import com.example.data.remote.ImportedSkillDraft
 import com.example.data.remote.McpClient
 import com.example.data.remote.McpDiscoverResult
+import com.example.data.remote.UpdateCheckResult
 import com.example.data.remote.VirtualFile
 import com.example.di.AppContainer
+import java.io.File
 import com.example.i18n.AppLanguage
 import com.example.ui.theme.ThemeMode
 import com.google.firebase.Firebase
@@ -54,6 +59,16 @@ sealed interface TestStatus {
     data class Success(val message: String) : TestStatus
     data class AuthRequired(val authUrl: String, val message: String) : TestStatus
     data class Error(val message: String) : TestStatus
+}
+
+sealed interface UpdateUiState {
+    data object Idle : UpdateUiState
+    data object Checking : UpdateUiState
+    data object UpToDate : UpdateUiState
+    data class Available(val release: AppReleaseInfo) : UpdateUiState
+    data class Downloading(val release: AppReleaseInfo, val progress: Float) : UpdateUiState
+    data class ReadyToInstall(val release: AppReleaseInfo, val apkFile: File) : UpdateUiState
+    data class Error(val message: String) : UpdateUiState
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -142,6 +157,9 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
     private val _isImportingSkill = MutableStateFlow(false)
     val isImportingSkill: StateFlow<Boolean> = _isImportingSkill.asStateFlow()
 
+    private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
@@ -195,6 +213,9 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 if (p.authorizedFolderUri.isNotBlank()) {
                     _authorizedFolderFiles.value = container.attachmentManager
                         .listAuthorizedFolderFiles(p.authorizedFolderUri)
+                }
+                if (p.updateRepoUrl.isNotBlank() && container.networkMonitor.isCurrentlyOnline()) {
+                    checkForAppUpdates(manual = false)
                 }
             }.onFailure {
                 _prefsLoaded.value = true
@@ -1317,6 +1338,120 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             } finally {
                 _isSyncing.value = false
             }
+        }
+    }
+
+    // --- App Updates & APK Installation ---
+    fun setUpdateRepoUrl(rawInput: String, savedMsg: String, invalidMsg: String) {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) {
+            viewModelScope.launch {
+                container.preferences.setUpdateRepoUrl("")
+                _updateState.value = UpdateUiState.Idle
+                _events.tryEmit(savedMsg)
+            }
+            return
+        }
+        val slug = AppUpdateManager.normalizeRepoSlug(trimmed)
+        if (slug == null) {
+            _events.tryEmit(invalidMsg)
+            return
+        }
+        val normalized = "${slug.first}/${slug.second}"
+        viewModelScope.launch {
+            container.preferences.setUpdateRepoUrl(normalized)
+            _events.tryEmit(savedMsg)
+            checkForAppUpdates(manual = true)
+        }
+    }
+
+    fun checkForAppUpdates(manual: Boolean = true) {
+        val currentState = _updateState.value
+        if (currentState is UpdateUiState.Checking || currentState is UpdateUiState.Downloading) return
+        viewModelScope.launch {
+            val repo = container.preferences.prefsFlow.first().updateRepoUrl.trim()
+            if (repo.isBlank()) {
+                if (manual) _updateState.value = UpdateUiState.Idle
+                return@launch
+            }
+            _updateState.value = UpdateUiState.Checking
+            val result = container.appUpdateManager.checkForUpdates(repo, BuildConfig.VERSION_NAME)
+            val now = System.currentTimeMillis()
+            when (result) {
+                is UpdateCheckResult.UpToDate -> {
+                    container.preferences.setUpdateCheckMetadata(
+                        checkedAt = now,
+                        latestVersion = BuildConfig.VERSION_NAME
+                    )
+                    _updateState.value = UpdateUiState.UpToDate
+                }
+                is UpdateCheckResult.UpdateAvailable -> {
+                    val release = result.release
+                    val prevNotified = container.preferences.prefsFlow.first().lastNotifiedVersion
+                    val shouldNotify = prevNotified != release.versionName
+                    container.preferences.setUpdateCheckMetadata(
+                        checkedAt = now,
+                        latestVersion = release.versionName,
+                        notifiedVersion = if (shouldNotify) release.versionName else null
+                    )
+                    _updateState.value = UpdateUiState.Available(release)
+                    if (shouldNotify || !manual) {
+                        container.notificationHelper.notifyUpdateAvailable(
+                            versionName = release.versionName,
+                            notes = release.notes
+                        )
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    container.preferences.setUpdateCheckMetadata(checkedAt = now)
+                    _updateState.value = if (manual) UpdateUiState.Error(result.message) else UpdateUiState.Idle
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate(
+        release: AppReleaseInfo,
+        onNeedInstallPermission: () -> Unit
+    ) {
+        val url = release.apkDownloadUrl
+        if (url.isNullOrBlank()) {
+            if (release.htmlUrl.isNotBlank()) openExternalUrl(release.htmlUrl)
+            return
+        }
+        if (_updateState.value is UpdateUiState.Downloading) return
+        viewModelScope.launch {
+            _updateState.value = UpdateUiState.Downloading(release, 0f)
+            val res = container.appUpdateManager.downloadApk(url) { progress ->
+                _updateState.value = UpdateUiState.Downloading(release, progress)
+            }
+            res.fold(
+                onSuccess = { apkFile ->
+                    _updateState.value = UpdateUiState.ReadyToInstall(release, apkFile)
+                    if (container.appUpdateManager.canInstallUnknownApps()) {
+                        val installRes = container.appUpdateManager.installApk(apkFile)
+                        installRes.onFailure { e ->
+                            _events.tryEmit(e.localizedMessage ?: "Failed to open installer")
+                        }
+                    } else {
+                        onNeedInstallPermission()
+                    }
+                },
+                onFailure = { e ->
+                    _updateState.value = UpdateUiState.Error(e.localizedMessage ?: "APK download failed")
+                }
+            )
+        }
+    }
+
+    fun installDownloadedApk(apkFile: File, onNeedInstallPermission: () -> Unit) {
+        if (!container.appUpdateManager.canInstallUnknownApps()) {
+            onNeedInstallPermission()
+            return
+        }
+        val res = container.appUpdateManager.installApk(apkFile)
+        res.onFailure { e ->
+            _events.tryEmit(e.localizedMessage ?: "Failed to open installer")
         }
     }
 }

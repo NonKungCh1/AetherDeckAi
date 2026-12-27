@@ -101,7 +101,11 @@ data class OmniPrefs(
     val authorizedFolderUri: String = "",
     val authorizedFolderName: String = "",
     val modelGroups: List<ModelGroup> = emptyList(),
-    val permissionOnboardingDone: Boolean = false
+    val permissionOnboardingDone: Boolean = false,
+    val updateRepoUrl: String = "",
+    val lastUpdateCheckAt: Long = 0L,
+    val latestKnownVersion: String = "",
+    val lastNotifiedVersion: String = ""
 )
 
 class AppPreferences(private val context: Context) {
@@ -126,7 +130,11 @@ class AppPreferences(private val context: Context) {
             authorizedFolderUri = p[KEY_AUTH_FOLDER_URI] ?: "",
             authorizedFolderName = p[KEY_AUTH_FOLDER_NAME] ?: "",
             modelGroups = ModelGroup.decodeList(p[KEY_MODEL_GROUPS].orEmpty()),
-            permissionOnboardingDone = p[KEY_PERM_ONBOARDING_DONE] ?: false
+            permissionOnboardingDone = p[KEY_PERM_ONBOARDING_DONE] ?: false,
+            updateRepoUrl = p[KEY_UPDATE_REPO_URL] ?: "",
+            lastUpdateCheckAt = p[KEY_LAST_UPDATE_CHECK_AT] ?: 0L,
+            latestKnownVersion = p[KEY_LATEST_KNOWN_VERSION] ?: "",
+            lastNotifiedVersion = p[KEY_LAST_NOTIFIED_VERSION] ?: ""
         )
     }
 
@@ -180,6 +188,24 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setUpdateRepoUrl(repo: String) {
+        dataStore.edit {
+            it[KEY_UPDATE_REPO_URL] = repo.trim()
+        }
+    }
+
+    suspend fun setUpdateCheckMetadata(
+        checkedAt: Long,
+        latestVersion: String? = null,
+        notifiedVersion: String? = null
+    ) {
+        dataStore.edit { p ->
+            p[KEY_LAST_UPDATE_CHECK_AT] = checkedAt
+            if (latestVersion != null) p[KEY_LATEST_KNOWN_VERSION] = latestVersion
+            if (notifiedVersion != null) p[KEY_LAST_NOTIFIED_VERSION] = notifiedVersion
+        }
+    }
+
     suspend fun applySyncedSettings(
         languageCode: String,
         themeModeName: String,
@@ -215,5 +241,9 @@ class AppPreferences(private val context: Context) {
         private val KEY_AUTH_FOLDER_NAME = stringPreferencesKey("authorized_folder_name")
         private val KEY_MODEL_GROUPS = stringPreferencesKey("model_groups_json")
         private val KEY_PERM_ONBOARDING_DONE = booleanPreferencesKey("permission_onboarding_done")
+        private val KEY_UPDATE_REPO_URL = stringPreferencesKey("update_repo_url")
+        private val KEY_LAST_UPDATE_CHECK_AT = longPreferencesKey("last_update_check_at")
+        private val KEY_LATEST_KNOWN_VERSION = stringPreferencesKey("latest_known_version")
+        private val KEY_LAST_NOTIFIED_VERSION = stringPreferencesKey("last_notified_version")
     }
 }

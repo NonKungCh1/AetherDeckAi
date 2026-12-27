@@ -40,11 +40,13 @@ class ExampleRobolectricTest {
             assertNotNull(nm.getNotificationChannel(AppNotificationHelper.CHANNEL_AI_REPLIES))
             assertNotNull(nm.getNotificationChannel(AppNotificationHelper.CHANNEL_SKILL_IMPORTS))
             assertNotNull(nm.getNotificationChannel(AppNotificationHelper.CHANNEL_MCP_STATUS))
+            assertNotNull(nm.getNotificationChannel(AppNotificationHelper.CHANNEL_APP_UPDATES))
         }
         // Calling notify without crashing even when POST_NOTIFICATIONS is not granted
         helper.notifyAiReplyFinished("Test", "Preview")
         helper.notifySkillImport("Skills", "Imported 1")
         helper.notifyMcpStatusChanged("GitHub MCP", "Connected")
+        helper.notifyUpdateAvailable("1.10.0-bata", "Bug fixes")
     }
 
     @Test
@@ -94,5 +96,32 @@ class ExampleRobolectricTest {
             null,
             com.example.data.sync.CloudVaultCrypto.decrypt("user_beta", encrypted.cipherText, encrypted.iv)
         )
+    }
+
+    @Test
+    fun `update manager validates repo slugs and https allowlist`() {
+        val manager = com.example.data.remote.AppUpdateManager
+        assertEquals("NonKungCh" to "AetherDeckAi", manager.normalizeRepoSlug("NonKungCh/AetherDeckAi"))
+        assertEquals("NonKungCh" to "AetherDeckAi", manager.normalizeRepoSlug("https://github.com/NonKungCh/AetherDeckAi/releases"))
+        assertEquals(null, manager.normalizeRepoSlug(""))
+        assertEquals(null, manager.normalizeRepoSlug("https://evil.com/NonKungCh/AetherDeckAi"))
+        assertEquals(null, manager.normalizeRepoSlug("../secret/repo"))
+
+        val hosts = setOf("github.com", ".githubusercontent.com")
+        assertTrue(manager.isAllowedHttpsUrl("https://github.com/a/b/releases/download/v2/app.apk", hosts))
+        assertTrue(manager.isAllowedHttpsUrl("https://objects.githubusercontent.com/asset/app.apk", hosts))
+        assertFalse(manager.isAllowedHttpsUrl("http://github.com/a/b/app.apk", hosts))
+        assertFalse(manager.isAllowedHttpsUrl("https://github.com.evil.com/app.apk", hosts))
+    }
+
+    @Test
+    fun `update manager compares beta and release versions accurately`() {
+        val manager = com.example.data.remote.AppUpdateManager
+        assertEquals(0, manager.compareVersions("1.9.0-bata", "v1.9.0-bata"))
+        assertTrue(manager.compareVersions("1.9.0-bata", "1.9.0") > 0)
+        assertTrue(manager.compareVersions("1.9.0-bata", "1.9.1-bata") > 0)
+        assertTrue(manager.compareVersions("1.9.0-bata", "1.10.0-bata") > 0)
+        assertTrue(manager.compareVersions("1.9.0-bata", "1.8.0-bata") < 0)
+        assertEquals("1.9.0-bata", BuildConfig.VERSION_NAME)
     }
 }

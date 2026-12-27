@@ -20,6 +20,7 @@ import com.example.R
  * 1. AI replies finished while the app is in the background
  * 2. Skill upload / import completion
  * 3. MCP connection status changes
+ * 4. App updates available
  */
 class AppNotificationHelper(private val context: Context) {
 
@@ -64,6 +65,13 @@ class AppNotificationHelper(private val context: Context) {
                     NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
                     description = "Alerts when an MCP server connection status changes"
+                },
+                NotificationChannel(
+                    CHANNEL_APP_UPDATES,
+                    "App Updates",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Alerts when a new version of AetherDeckAi is available"
                 }
             )
             nm.createNotificationChannels(channels)
@@ -96,6 +104,17 @@ class AppNotificationHelper(private val context: Context) {
             notificationId = NOTIF_MCP_BASE + (serverName.hashCode() and 0x1FF),
             title = "MCP • ${serverName.take(48)}",
             body = statusText.take(160)
+        )
+    }
+
+    fun notifyUpdateAvailable(versionName: String, notes: String) {
+        val summary = notes.replace("\n", " ").trim().take(120)
+            .ifBlank { "Open Settings to download and install the update." }
+        postNotification(
+            channelId = CHANNEL_APP_UPDATES,
+            notificationId = NOTIF_UPDATE_ID,
+            title = "${context.getString(R.string.app_name)} $versionName",
+            body = summary
         )
     }
 
@@ -137,8 +156,10 @@ class AppNotificationHelper(private val context: Context) {
         const val CHANNEL_AI_REPLIES = "aether_ai_replies"
         const val CHANNEL_SKILL_IMPORTS = "aether_skill_imports"
         const val CHANNEL_MCP_STATUS = "aether_mcp_status"
+        const val CHANNEL_APP_UPDATES = "aether_app_updates"
         private const val NOTIF_AI_BASE = 1000
         private const val NOTIF_SKILL_BASE = 2000
         private const val NOTIF_MCP_BASE = 3000
+        private const val NOTIF_UPDATE_ID = 4001
     }
 }
