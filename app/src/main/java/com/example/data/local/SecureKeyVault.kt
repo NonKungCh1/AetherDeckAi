@@ -73,7 +73,7 @@ class SecureKeyVault(context: Context) {
     private fun loadConfiguredKeys(): Set<String> = prefs.all.keys.toSet()
 
     fun setSecret(slot: String, value: String) {
-        val trimmed = value.trim()
+        val trimmed = value.trim().trim('"', '\'')
         if (trimmed.isEmpty()) {
             prefs.edit().remove(slot).apply()
         } else {
@@ -87,7 +87,7 @@ class SecureKeyVault(context: Context) {
         return decrypt(encoded)
     }
 
-    fun hasSecret(slot: String): Boolean = prefs.contains(slot)
+    fun hasSecret(slot: String): Boolean = !getSecret(slot).isNullOrBlank()
 
     fun removeSecret(slot: String) {
         prefs.edit().remove(slot).apply()

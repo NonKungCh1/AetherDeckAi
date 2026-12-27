@@ -798,8 +798,8 @@ private fun ProviderEditorDialog(
                                         }
                                         "gemini" -> {
                                             baseUrl = "https://generativelanguage.googleapis.com/v1beta"
-                                            defaultModel = "gemini-2.0-flash"
-                                            modelsCsv = "gemini-2.0-flash,gemini-1.5-pro"
+                                            defaultModel = "gemini-flash-latest"
+                                            modelsCsv = "gemini-flash-latest,gemini-pro-latest,gemini-2.5-flash,gemini-2.5-pro"
                                         }
                                         else -> {
                                             baseUrl = "https://api.openai.com/v1"

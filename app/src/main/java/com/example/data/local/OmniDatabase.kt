@@ -29,8 +29,26 @@ abstract class OmniDatabase : RoomDatabase() {
     abstract fun linuxLogDao(): LinuxLogDao
 
     suspend fun ensureSeeded() {
-        if (providerDao().getAllOnce().isEmpty()) {
+        val existingProviders = providerDao().getAllOnce()
+        if (existingProviders.isEmpty()) {
             providerDao().upsertAll(OmniSeeds.defaultProviders())
+        } else {
+            existingProviders.firstOrNull { it.id == "gemini" }?.let { gemini ->
+                val deprecated = setOf("gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash")
+                val needsUpgrade = gemini.defaultModel in deprecated ||
+                    gemini.availableModelsCsv.contains("gemini-2.0-flash") ||
+                    gemini.availableModelsCsv.contains("gemini-1.5-")
+                if (needsUpgrade) {
+                    val fresh = OmniSeeds.defaultProviders().first { it.id == "gemini" }
+                    providerDao().upsert(
+                        gemini.copy(
+                            baseUrl = fresh.baseUrl,
+                            defaultModel = if (gemini.defaultModel in deprecated) fresh.defaultModel else gemini.defaultModel,
+                            availableModelsCsv = fresh.availableModelsCsv
+                        )
+                    )
+                }
+            }
         }
         if (mcpDao().getAllOnce().isEmpty()) {
             mcpDao().upsertAll(OmniSeeds.defaultMcpServers())

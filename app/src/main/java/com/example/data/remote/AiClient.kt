@@ -16,7 +16,8 @@ import java.util.concurrent.TimeUnit
 
 data class AiStreamResult(
     val fullText: String,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val resolvedModelId: String? = null
 )
 
 class AiClient {
@@ -28,6 +29,16 @@ class AiClient {
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
+    fun normalizeGeminiBaseUrl(rawUrl: String): String {
+        var base = rawUrl.trim().trimEnd('/').removeSuffix("/models").trimEnd('/')
+        if (base.equals("https://generativelanguage.googleapis.com", ignoreCase = true) ||
+            base.equals("http://generativelanguage.googleapis.com", ignoreCase = true)
+        ) {
+            base = "$base/v1beta"
+        }
+        return base
+    }
+
     suspend fun streamChat(
         provider: ProviderConfigEntity,
         modelId: String,
@@ -36,16 +47,17 @@ class AiClient {
         systemPrompt: String,
         onDelta: (String) -> Unit
     ): AiStreamResult = withContext(Dispatchers.IO) {
-        val base = provider.baseUrl.trimEnd('/')
+        val base = provider.baseUrl.trim().trimEnd('/')
         if (!base.startsWith("http://") && !base.startsWith("https://")) {
             return@withContext AiStreamResult("", "Invalid provider URL (must start with http:// or https://)")
         }
+        val cleanKey = apiKey.orEmpty().trim()
         return@withContext try {
             when (provider.providerType) {
-                "anthropic" -> callAnthropic(base, modelId, apiKey.orEmpty(), history, systemPrompt, onDelta)
-                "gemini" -> callGemini(base, modelId, apiKey.orEmpty(), history, systemPrompt, onDelta)
+                "anthropic" -> callAnthropic(base, modelId, cleanKey, history, systemPrompt, onDelta)
+                "gemini" -> callGemini(normalizeGeminiBaseUrl(base), modelId, cleanKey, history, systemPrompt, onDelta)
                 "ollama" -> callOllama(base, modelId, history, systemPrompt, onDelta)
-                else -> callOpenAiCompatible(base, modelId, apiKey.orEmpty(), history, systemPrompt, onDelta)
+                else -> callOpenAiCompatible(base, modelId, cleanKey, history, systemPrompt, onDelta)
             }
         } catch (e: Exception) {
             AiStreamResult("", e.localizedMessage ?: "Network request failed")
@@ -56,15 +68,21 @@ class AiClient {
         provider: ProviderConfigEntity,
         apiKey: String?
     ): Result<String> = withContext(Dispatchers.IO) {
-        val base = provider.baseUrl.trimEnd('/')
+        val base = if (provider.providerType == "gemini") {
+            normalizeGeminiBaseUrl(provider.baseUrl)
+        } else {
+            provider.baseUrl.trim().trimEnd('/')
+        }
         if (!base.startsWith("http://") && !base.startsWith("https://")) {
             return@withContext Result.failure(IllegalArgumentException("Base URL must start with http:// or https://"))
         }
+        val cleanKey = apiKey.orEmpty().trim()
         try {
             val request = when (provider.providerType) {
                 "ollama" -> Request.Builder().url("$base/api/tags").get().build()
                 "gemini" -> Request.Builder()
-                    .url("$base/models?key=${apiKey.orEmpty()}")
+                    .url("$base/models?pageSize=50")
+                    .apply { if (cleanKey.isNotBlank()) addHeader("x-goog-api-key", cleanKey) }
                     .get().build()
                 "anthropic" -> {
                     val body = JSONObject()
@@ -73,14 +91,14 @@ class AiClient {
                         .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "ping")))
                     Request.Builder()
                         .url("$base/messages")
-                        .addHeader("x-api-key", apiKey.orEmpty())
+                        .addHeader("x-api-key", cleanKey)
                         .addHeader("anthropic-version", "2023-06-01")
                         .post(body.toString().toRequestBody(jsonMedia))
                         .build()
                 }
                 else -> Request.Builder()
                     .url("$base/models")
-                    .apply { if (!apiKey.isNullOrBlank()) addHeader("Authorization", "Bearer $apiKey") }
+                    .apply { if (cleanKey.isNotBlank()) addHeader("Authorization", "Bearer $cleanKey") }
                     .get()
                     .build()
             }
@@ -88,8 +106,63 @@ class AiClient {
                 if (resp.isSuccessful) {
                     Result.success("OK (${resp.code})")
                 } else {
-                    Result.failure(RuntimeException("HTTP ${resp.code}: ${resp.message}"))
+                    val errBody = resp.body?.string().orEmpty().take(300)
+                    Result.failure(RuntimeException("HTTP ${resp.code}: ${parseError(errBody, resp.message)}"))
                 }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchGeminiModels(baseUrl: String, apiKey: String): Result<List<String>> = withContext(Dispatchers.IO) {
+        val base = normalizeGeminiBaseUrl(baseUrl)
+        val cleanKey = apiKey.trim()
+        if (!base.startsWith("http://") && !base.startsWith("https://")) {
+            return@withContext Result.failure(IllegalArgumentException("URL must start with http:// or https://"))
+        }
+        try {
+            val req = Request.Builder()
+                .url("$base/models?pageSize=100")
+                .apply { if (cleanKey.isNotBlank()) addHeader("x-goog-api-key", cleanKey) }
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(RuntimeException("HTTP ${resp.code}: ${parseError(raw, resp.message)}"))
+                }
+                val arr = JSONObject(raw).optJSONArray("models") ?: JSONArray()
+                val excluded = listOf("embedding", "imagen", "veo", "tts", "aqa", "audio", "live", "whisper")
+                val names = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
+                    var supportsGenerate = false
+                    for (m in 0 until methods.length()) {
+                        if (methods.optString(m) == "generateContent") {
+                            supportsGenerate = true
+                            break
+                        }
+                    }
+                    if (!supportsGenerate) continue
+                    val id = obj.optString("name").removePrefix("models/").trim()
+                    if (id.isBlank() || excluded.any { id.contains(it, ignoreCase = true) }) continue
+                    if (id.startsWith("gemini", ignoreCase = true)) {
+                        names.add(id)
+                    }
+                }
+                val prioritized = names.distinct().sortedBy { id ->
+                    when {
+                        id == "gemini-flash-latest" -> 0
+                        id == "gemini-pro-latest" -> 1
+                        id.contains("flash") && !id.contains("lite") && !id.contains("preview") && !id.contains("exp") -> 2
+                        id.contains("flash") -> 3
+                        id.contains("pro") && !id.contains("preview") -> 4
+                        else -> 5
+                    }
+                }
+                Result.success(prioritized)
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -228,7 +301,7 @@ class AiClient {
         }
     }
 
-    private fun callGemini(
+    private suspend fun callGemini(
         base: String,
         modelId: String,
         apiKey: String,
@@ -253,9 +326,42 @@ class AiClient {
                 )
             }
         }
-        val cleanModel = modelId.removePrefix("models/")
+        val cleanModel = modelId.removePrefix("models/").trim().ifBlank { "gemini-flash-latest" }
+        val firstAttempt = executeGeminiGenerate(base, cleanModel, apiKey, payload)
+        if (firstAttempt.errorCode != 404) {
+            if (firstAttempt.text.isNotEmpty()) onDelta(firstAttempt.text)
+            return AiStreamResult(firstAttempt.text, firstAttempt.errorMessage)
+        }
+
+        // Auto-recover from HTTP 404 (deprecated/retired model) by fetching live models for this key
+        val liveModels = fetchGeminiModels(base, apiKey).getOrNull().orEmpty()
+        val fallbackModel = liveModels.firstOrNull { it != cleanModel }
+            ?: return AiStreamResult("", firstAttempt.errorMessage)
+
+        val retryAttempt = executeGeminiGenerate(base, fallbackModel, apiKey, payload)
+        if (retryAttempt.text.isNotEmpty()) onDelta(retryAttempt.text)
+        return AiStreamResult(
+            fullText = retryAttempt.text,
+            errorMessage = retryAttempt.errorMessage,
+            resolvedModelId = if (retryAttempt.errorMessage == null) fallbackModel else null
+        )
+    }
+
+    private data class GeminiCallOutcome(
+        val text: String,
+        val errorMessage: String? = null,
+        val errorCode: Int? = null
+    )
+
+    private fun executeGeminiGenerate(
+        base: String,
+        cleanModel: String,
+        apiKey: String,
+        payload: JSONObject
+    ): GeminiCallOutcome {
         val req = Request.Builder()
-            .url("$base/models/$cleanModel:generateContent?key=$apiKey")
+            .url("$base/models/$cleanModel:generateContent")
+            .addHeader("x-goog-api-key", apiKey)
             .addHeader("Content-Type", "application/json")
             .post(payload.toString().toRequestBody(jsonMedia))
             .build()
@@ -263,18 +369,34 @@ class AiClient {
         httpClient.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                return AiStreamResult("", "HTTP ${resp.code}: ${parseError(raw, resp.message)}")
+                return GeminiCallOutcome(
+                    text = "",
+                    errorMessage = "HTTP ${resp.code}: ${parseError(raw, resp.message)}",
+                    errorCode = resp.code
+                )
             }
-            val text = JSONObject(raw)
-                .optJSONArray("candidates")
+            val json = JSONObject(raw)
+            val parts = json.optJSONArray("candidates")
                 ?.optJSONObject(0)
                 ?.optJSONObject("content")
                 ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optString("text")
-                .orEmpty()
-            if (text.isNotEmpty()) onDelta(text)
-            return AiStreamResult(text)
+            val sb = StringBuilder()
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val part = parts.optJSONObject(i) ?: continue
+                    if (part.optBoolean("thought", false)) continue
+                    val chunk = part.optString("text")
+                    if (chunk.isNotEmpty()) sb.append(chunk)
+                }
+            }
+            val text = sb.toString()
+            if (text.isBlank()) {
+                val blockReason = json.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty()
+                if (blockReason.isNotBlank()) {
+                    return GeminiCallOutcome("", "Blocked by safety filter: $blockReason")
+                }
+            }
+            return GeminiCallOutcome(text)
         }
     }
 

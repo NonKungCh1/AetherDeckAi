@@ -504,7 +504,7 @@ fun ChatScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(end = 8.dp)
-                                        .heightIn(min = 24.dp),
+                                        .heightIn(min = 36.dp),
                                     contentAlignment = Alignment.CenterStart
                                 ) {
                                     if (draftState.text.isEmpty()) {
