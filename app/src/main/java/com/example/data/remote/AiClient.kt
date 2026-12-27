@@ -169,6 +169,92 @@ class AiClient {
         }
     }
 
+    suspend fun fetchModelsForProvider(
+        providerType: String,
+        baseUrl: String,
+        apiKey: String
+    ): Result<List<String>> {
+        return when (providerType) {
+            "gemini" -> fetchGeminiModels(baseUrl, apiKey)
+            "ollama" -> fetchOllamaModels(baseUrl)
+            "anthropic" -> fetchAnthropicModels(baseUrl, apiKey)
+            else -> fetchOpenAiCompatibleModels(baseUrl, apiKey)
+        }
+    }
+
+    suspend fun fetchOpenAiCompatibleModels(baseUrl: String, apiKey: String): Result<List<String>> = withContext(Dispatchers.IO) {
+        val base = baseUrl.trim().trimEnd('/')
+        if (!base.startsWith("http://") && !base.startsWith("https://")) {
+            return@withContext Result.failure(IllegalArgumentException("URL must start with http:// or https://"))
+        }
+        val cleanKey = apiKey.trim()
+        try {
+            val req = Request.Builder()
+                .url("$base/models")
+                .apply { if (cleanKey.isNotBlank()) addHeader("Authorization", "Bearer $cleanKey") }
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(RuntimeException("HTTP ${resp.code}: ${parseError(raw, resp.message)}"))
+                }
+                val arr = JSONObject(raw).optJSONArray("data") ?: JSONArray()
+                val excluded = listOf("embedding", "whisper", "tts", "dall-e", "moderation", "audio", "realtime", "sora", "babbage", "davinci")
+                val names = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val id = arr.optJSONObject(i)?.optString("id")?.trim().orEmpty()
+                    if (id.isBlank()) continue
+                    if (excluded.any { id.contains(it, ignoreCase = true) }) continue
+                    names.add(id)
+                }
+                val prioritized = names.distinct().sortedBy { id ->
+                    when {
+                        id.contains("gpt-4.1-mini") || id.contains("gpt-4o-mini") -> 0
+                        id.contains("gpt-4.1") || id.contains("gpt-4o") -> 1
+                        id.contains("claude") || id.contains("gemini") -> 2
+                        id.contains("llama-3.3") || id.contains("deepseek") || id.contains("qwen") -> 3
+                        else -> 4
+                    }
+                }
+                Result.success(prioritized.take(40))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchAnthropicModels(baseUrl: String, apiKey: String): Result<List<String>> = withContext(Dispatchers.IO) {
+        val base = baseUrl.trim().trimEnd('/')
+        if (!base.startsWith("http://") && !base.startsWith("https://")) {
+            return@withContext Result.failure(IllegalArgumentException("URL must start with http:// or https://"))
+        }
+        val cleanKey = apiKey.trim()
+        try {
+            val req = Request.Builder()
+                .url("$base/models")
+                .addHeader("x-api-key", cleanKey)
+                .addHeader("anthropic-version", "2023-06-01")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(RuntimeException("HTTP ${resp.code}: ${parseError(raw, resp.message)}"))
+                }
+                val arr = JSONObject(raw).optJSONArray("data") ?: JSONArray()
+                val names = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val id = arr.optJSONObject(i)?.optString("id")?.trim().orEmpty()
+                    if (id.isNotBlank()) names.add(id)
+                }
+                Result.success(names.distinct().take(30))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun fetchOllamaModels(baseUrl: String): Result<List<String>> = withContext(Dispatchers.IO) {
         val base = baseUrl.trimEnd('/')
         if (!base.startsWith("http://") && !base.startsWith("https://")) {

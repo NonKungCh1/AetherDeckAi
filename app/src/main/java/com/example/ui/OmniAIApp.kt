@@ -59,6 +59,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,10 +120,12 @@ fun OmniAIApp(viewModel: OmniViewModel) {
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
 
     val strings = remember(prefs.language) { stringsFor(prefs.language) }
-    var currentTab by remember { mutableStateOf(OmniDestination.CHAT) }
-    var toolsInitialSection by remember { mutableIntStateOf(0) }
-    var linuxInitialTab by remember { mutableIntStateOf(0) }
-    var drawerSearch by remember { mutableStateOf("") }
+    var currentTabRoute by rememberSaveable { mutableStateOf(OmniDestination.CHAT.route) }
+    val currentTab = OmniDestination.entries.firstOrNull { it.route == currentTabRoute } ?: OmniDestination.CHAT
+    fun setTab(dest: OmniDestination) { currentTabRoute = dest.route }
+    var toolsInitialSection by rememberSaveable { mutableIntStateOf(0) }
+    var linuxInitialTab by rememberSaveable { mutableIntStateOf(0) }
+    var drawerSearch by rememberSaveable { mutableStateOf("") }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -136,7 +139,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                     actionLabel = strings.openSettings
                 )
                 if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-                    currentTab = OmniDestination.SETTINGS
+                    setTab(OmniDestination.SETTINGS)
                 }
             } else {
                 snackbarHostState.showSnackbar(msg)
@@ -147,7 +150,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
     if (drawerState.isOpen) {
         BackHandler { scope.launch { drawerState.close() } }
     } else if (currentTab != OmniDestination.CHAT) {
-        BackHandler { currentTab = OmniDestination.CHAT }
+        BackHandler { setTab(OmniDestination.CHAT) }
     }
 
     val navItems = listOf(
@@ -205,7 +208,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                             IconButton(
                                 onClick = {
                                     viewModel.startNewChat()
-                                    currentTab = OmniDestination.CHAT
+                                    setTab(OmniDestination.CHAT)
                                     scope.launch { drawerState.close() }
                                 },
                                 modifier = Modifier.testTag("drawer_new_chat_icon")
@@ -217,7 +220,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                         Button(
                             onClick = {
                                 viewModel.startNewChat()
-                                currentTab = OmniDestination.CHAT
+                                setTab(OmniDestination.CHAT)
                                 scope.launch { drawerState.close() }
                             },
                             shape = RoundedCornerShape(14.dp),
@@ -269,7 +272,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         isActive = conv.id == activeConvId && currentTab == OmniDestination.CHAT,
                                         onSelect = {
                                             viewModel.selectConversation(conv.id)
-                                            currentTab = OmniDestination.CHAT
+                                            setTab(OmniDestination.CHAT)
                                             scope.launch { drawerState.close() }
                                         },
                                         onTogglePin = { viewModel.togglePinConversation(conv) },
@@ -292,7 +295,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         isActive = conv.id == activeConvId && currentTab == OmniDestination.CHAT,
                                         onSelect = {
                                             viewModel.selectConversation(conv.id)
-                                            currentTab = OmniDestination.CHAT
+                                            setTab(OmniDestination.CHAT)
                                             scope.launch { drawerState.close() }
                                         },
                                         onTogglePin = { viewModel.togglePinConversation(conv) },
@@ -313,7 +316,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                 selected = selected,
                                 onClick = {
                                     if (dest == OmniDestination.TOOLS) toolsInitialSection = 0
-                                    currentTab = dest
+                                    setTab(dest)
                                     scope.launch { drawerState.close() }
                                 },
                                 testTag = "drawer_nav_${dest.route}"
@@ -324,7 +327,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                             label = strings.navSettings,
                             selected = currentTab == OmniDestination.SETTINGS,
                             onClick = {
-                                currentTab = OmniDestination.SETTINGS
+                                setTab(OmniDestination.SETTINGS)
                                 scope.launch { drawerState.close() }
                             },
                             testTag = "drawer_nav_settings"
@@ -337,7 +340,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    currentTab = OmniDestination.SETTINGS
+                                    setTab(OmniDestination.SETTINGS)
                                     scope.launch { drawerState.close() }
                                 }
                         ) {
@@ -398,7 +401,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                             actions = {
                                 if (currentTab != OmniDestination.SETTINGS) {
                                     IconButton(
-                                        onClick = { currentTab = OmniDestination.SETTINGS },
+                                        onClick = { setTab(OmniDestination.SETTINGS) },
                                         modifier = Modifier.testTag("top_settings_button")
                                     ) {
                                         Icon(Icons.Outlined.Settings, contentDescription = strings.navSettings)
@@ -437,7 +440,12 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         currentUser = currentUser,
                                         isStreaming = isStreaming,
                                         hasActiveKey = hasActiveKey,
-                                        draftState = viewModel.draftTextState,
+                                        configuredKeys = configuredKeys,
+                                        hasKeyForProvider = viewModel::hasKeyForProvider,
+                                        providerTestStatuses = providerTestStatus,
+                                        onRefreshProviderModels = viewModel::testProvider,
+                                        initialDraft = viewModel.currentDraft,
+                                        onDraftChanged = { viewModel.currentDraft = it },
                                         onOpenDrawer = { scope.launch { drawerState.open() } },
                                         onSendMessage = { prompt ->
                                             viewModel.sendMessage(prompt, strings.missingKeyTitle)
@@ -445,18 +453,18 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         onStopStreaming = viewModel::stopStreaming,
                                         onSelectModel = viewModel::selectModel,
                                         onNewChat = viewModel::startNewChat,
-                                        onOpenSettings = { currentTab = OmniDestination.SETTINGS },
+                                        onOpenSettings = { setTab(OmniDestination.SETTINGS) },
                                         onOpenSkills = {
                                             toolsInitialSection = 2
-                                            currentTab = OmniDestination.TOOLS
+                                            setTab(OmniDestination.TOOLS)
                                         },
                                         onOpenMcp = {
                                             toolsInitialSection = 1
-                                            currentTab = OmniDestination.TOOLS
+                                            setTab(OmniDestination.TOOLS)
                                         },
                                         onOpenLinux = {
                                             linuxInitialTab = 0
-                                            currentTab = OmniDestination.LINUX
+                                            setTab(OmniDestination.LINUX)
                                         },
                                         onRunCodeInLinux = { code, lang ->
                                             if (lang in listOf("bash", "sh", "shell", "zsh")) {
@@ -466,12 +474,12 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                                 viewModel.saveCodeToLinuxFile("snippet.$lang", code)
                                                 linuxInitialTab = 1
                                             }
-                                            currentTab = OmniDestination.LINUX
+                                            setTab(OmniDestination.LINUX)
                                         },
                                         onPreviewHtml = { html ->
                                             viewModel.sendCodeToLinuxPreview(html)
                                             linuxInitialTab = 2
-                                            currentTab = OmniDestination.LINUX
+                                            setTab(OmniDestination.LINUX)
                                         },
                                         onShowMessage = viewModel::emitMessage
                                     )
@@ -525,6 +533,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         onDeleteProvider = viewModel::deleteCustomProvider,
                                         onTestProvider = viewModel::testProvider,
                                         onFetchOllamaModels = viewModel::fetchOllamaModels,
+                                        onFetchModelsForDialog = viewModel::fetchModelsForDialog,
                                         onSelectLanguage = viewModel::setLanguage,
                                         onSelectTheme = viewModel::setThemeMode,
                                         onSyncNow = {

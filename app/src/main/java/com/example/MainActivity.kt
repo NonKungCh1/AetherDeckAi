@@ -28,7 +28,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val appContainer = AppContainer(applicationContext)
+        val appContainer = sharedContainer ?: synchronized(MainActivity::class.java) {
+            sharedContainer ?: AppContainer(applicationContext).also { sharedContainer = it }
+        }
 
         setContent {
             val omniViewModel: OmniViewModel = viewModel(
@@ -63,5 +65,10 @@ class MainActivity : ComponentActivity() {
                 OmniAIApp(viewModel = omniViewModel)
             }
         }
+    }
+
+    companion object {
+        @Volatile
+        private var sharedContainer: AppContainer? = null
     }
 }

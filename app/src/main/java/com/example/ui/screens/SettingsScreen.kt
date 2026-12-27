@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
@@ -44,6 +45,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,11 +59,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,6 +112,7 @@ fun SettingsScreen(
     onDeleteProvider: (String) -> Unit,
     onTestProvider: (ProviderConfigEntity) -> Unit,
     onFetchOllamaModels: (ProviderConfigEntity) -> Unit,
+    onFetchModelsForDialog: suspend (String, String, String) -> Result<List<String>>,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
     onSyncNow: () -> Unit,
@@ -671,6 +677,7 @@ fun SettingsScreen(
         ProviderEditorDialog(
             initial = editingProvider,
             initialKey = editingProvider?.let { getKey(it.id) }.orEmpty(),
+            onFetchModels = onFetchModelsForDialog,
             onDismiss = { showProviderDialog = false },
             onSave = { name, type, url, model, modelsCsv, requiresKey, key ->
                 onSaveProvider(editingProvider?.id, name, type, url, model, modelsCsv, requiresKey, key)
@@ -745,17 +752,58 @@ private fun SettingsSegmentOption(
 private fun ProviderEditorDialog(
     initial: ProviderConfigEntity?,
     initialKey: String,
+    onFetchModels: suspend (String, String, String) -> Result<List<String>>,
     onDismiss: () -> Unit,
     onSave: (String, String, String, String, String, Boolean, String?) -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var type by remember { mutableStateOf(initial?.providerType ?: "openai") }
     var baseUrl by remember { mutableStateOf(initial?.baseUrl ?: "https://api.openai.com/v1") }
-    var defaultModel by remember { mutableStateOf(initial?.defaultModel ?: "gpt-4o-mini") }
-    var modelsCsv by remember { mutableStateOf(initial?.availableModelsCsv ?: "gpt-4o-mini,gpt-4o") }
+    var availableModels by remember {
+        mutableStateOf(initial?.models?.takeIf { it.isNotEmpty() } ?: listOf("gpt-4o-mini", "gpt-4o"))
+    }
+    var selectedModel by remember {
+        mutableStateOf(initial?.defaultModel?.ifBlank { availableModels.firstOrNull().orEmpty() } ?: "gpt-4o-mini")
+    }
     var apiKey by remember { mutableStateOf(initialKey) }
     var showKey by remember { mutableStateOf(false) }
+    var showModelDropdown by remember { mutableStateOf(false) }
+    var isFetchingModels by remember { mutableStateOf(false) }
+    var fetchStatusText by remember { mutableStateOf<String?>(null) }
+    var fetchIsError by remember { mutableStateOf(false) }
+
+    suspend fun loadModels() {
+        if (type != "ollama" && apiKey.trim().isBlank()) return
+        isFetchingModels = true
+        fetchStatusText = null
+        val res = onFetchModels(type, baseUrl, apiKey)
+        res.fold(
+            onSuccess = { list ->
+                if (list.isNotEmpty()) {
+                    availableModels = list
+                    if (selectedModel !in list) selectedModel = list.first()
+                    fetchIsError = false
+                    fetchStatusText = "✓ ${list.size} models"
+                } else {
+                    fetchIsError = false
+                    fetchStatusText = "✓ Connected"
+                }
+            },
+            onFailure = { e ->
+                fetchIsError = true
+                fetchStatusText = "✗ ${e.localizedMessage ?: "Failed"}"
+            }
+        )
+        isFetchingModels = false
+    }
+
+    LaunchedEffect(initial?.id) {
+        if (initial != null && (type == "ollama" || initialKey.isNotBlank())) {
+            loadModels()
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -785,26 +833,27 @@ private fun ProviderEditorDialog(
                                 selected = type == p,
                                 onClick = {
                                     type = p
+                                    fetchStatusText = null
                                     when (p) {
                                         "ollama" -> {
                                             baseUrl = "http://10.0.2.2:11434"
-                                            defaultModel = "llama3.2"
-                                            modelsCsv = "llama3.2,qwen2.5-coder"
+                                            availableModels = listOf("llama3.2", "qwen2.5-coder:7b", "gemma3:4b")
+                                            selectedModel = availableModels.first()
                                         }
                                         "anthropic" -> {
                                             baseUrl = "https://api.anthropic.com/v1"
-                                            defaultModel = "claude-3-5-sonnet-latest"
-                                            modelsCsv = "claude-3-5-sonnet-latest,claude-3-5-haiku-latest"
+                                            availableModels = listOf("claude-3-7-sonnet-20250219", "claude-3-5-sonnet-latest", "claude-3-5-haiku-latest")
+                                            selectedModel = availableModels.first()
                                         }
                                         "gemini" -> {
                                             baseUrl = "https://generativelanguage.googleapis.com/v1beta"
-                                            defaultModel = "gemini-flash-latest"
-                                            modelsCsv = "gemini-flash-latest,gemini-pro-latest,gemini-2.5-flash,gemini-2.5-pro"
+                                            availableModels = listOf("gemini-flash-latest", "gemini-pro-latest", "gemini-2.5-flash", "gemini-2.5-pro")
+                                            selectedModel = availableModels.first()
                                         }
                                         else -> {
                                             baseUrl = "https://api.openai.com/v1"
-                                            defaultModel = "gpt-4o-mini"
-                                            modelsCsv = "gpt-4o-mini,gpt-4o"
+                                            availableModels = listOf("gpt-4o-mini", "gpt-4o", "o3-mini")
+                                            selectedModel = availableModels.first()
                                         }
                                     }
                                 },
@@ -818,20 +867,6 @@ private fun ProviderEditorDialog(
                     onValueChange = { baseUrl = it },
                     label = { Text(strings.baseUrlLabel) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = defaultModel,
-                    onValueChange = { defaultModel = it },
-                    label = { Text(strings.modelIdLabel) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = modelsCsv,
-                    onValueChange = { modelsCsv = it },
-                    label = { Text(strings.modelsCsvLabel) },
-                    maxLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (type != "ollama") {
@@ -855,22 +890,121 @@ private fun ProviderEditorDialog(
                             .testTag("provider_api_key_input")
                     )
                 }
+
+                // Auto-fetched AI Model Picker (no manual typing needed!)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.selectModelLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        TextButton(
+                            onClick = { scope.launch { loadModels() } },
+                            enabled = !isFetchingModels && (type == "ollama" || apiKey.trim().isNotBlank()),
+                            modifier = Modifier.testTag("provider_fetch_models_button")
+                        ) {
+                            if (isFetchingModels) {
+                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.fetchModelsBtn, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showModelDropdown = true }
+                                .testTag("provider_model_dropdown")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = selectedModel.ifBlank { strings.selectModel },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = SkyCyan,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    Icons.Outlined.KeyboardArrowDown,
+                                    contentDescription = strings.selectModel,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = showModelDropdown,
+                            onDismissRequest = { showModelDropdown = false },
+                            modifier = Modifier.widthIn(min = 240.dp, max = 320.dp)
+                        ) {
+                            availableModels.forEach { m ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (m == selectedModel) "✓ $m" else m,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (m == selectedModel) SkyCyan else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    onClick = {
+                                        selectedModel = m
+                                        showModelDropdown = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (fetchStatusText != null) {
+                        Text(
+                            text = fetchStatusText.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (fetchIsError) RoseError else TerminalEmerald
+                        )
+                    } else {
+                        Text(
+                            text = strings.modelsAutoHint,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
+                    val safeList = (listOf(selectedModel) + availableModels).filter { it.isNotBlank() }.distinct()
                     onSave(
                         name.ifBlank { type.replaceFirstChar { it.uppercase() } },
                         type,
                         baseUrl,
-                        defaultModel,
-                        modelsCsv,
+                        selectedModel.ifBlank { safeList.firstOrNull().orEmpty() },
+                        safeList.joinToString(","),
                         type != "ollama",
                         if (type == "ollama") null else apiKey
                     )
                 },
-                enabled = baseUrl.isNotBlank() && defaultModel.isNotBlank(),
+                enabled = baseUrl.isNotBlank() && selectedModel.isNotBlank(),
                 modifier = Modifier.testTag("provider_save_button")
             ) {
                 Text(strings.save)

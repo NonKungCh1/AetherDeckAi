@@ -1,7 +1,5 @@
 package com.example.ui.viewmodel
 
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.ConversationEntity
@@ -85,7 +83,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val draftTextState = TextFieldState()
+    var currentDraft: String = ""
 
     private val _isStreaming = MutableStateFlow(false)
     val isStreaming: StateFlow<Boolean> = _isStreaming.asStateFlow()
@@ -117,6 +115,14 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             val deprecatedGemini = setOf("gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash")
             if (p.selectedProviderId == "gemini" && p.selectedModelId in deprecatedGemini) {
                 container.preferences.setSelectedModel("gemini", "gemini-flash-latest")
+            }
+            val allProviders = container.database.providerDao().getAllOnce()
+            val current = allProviders.firstOrNull { it.id == p.selectedProviderId }
+            if (current != null && !hasKeyForProvider(current)) {
+                val configured = allProviders.firstOrNull { it.requiresApiKey && hasKeyForProvider(it) }
+                if (configured != null) {
+                    container.preferences.setSelectedModel(configured.id, configured.defaultModel)
+                }
             }
         }
     }
@@ -185,7 +191,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         }
 
         // Clear draft only after validation passes and sending is committed
-        draftTextState.clearText()
+        currentDraft = ""
 
         val modelId = currentPrefs.selectedModelId.ifBlank { provider.defaultModel }
         streamJob?.cancel()
@@ -365,11 +371,25 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             if (apiKeyInput != null) {
                 container.keyVault.setSecret(SecureKeyVault.providerSlot(cleanId), apiKeyInput)
             }
+            val p = prefs.value
+            val currentProvider = providers.value.firstOrNull { it.id == p.selectedProviderId }
+            val hasNewKey = !requiresApiKey || container.keyVault.hasSecret(SecureKeyVault.providerSlot(cleanId))
+            if (hasNewKey && (p.selectedProviderId == cleanId || !hasKeyForProvider(currentProvider))) {
+                container.preferences.setSelectedModel(cleanId, defaultModel.trim())
+            }
             _events.tryEmit("Saved ${name.trim()}")
-            if (providerType == "gemini" && container.keyVault.hasSecret(SecureKeyVault.providerSlot(cleanId))) {
+            if (hasNewKey) {
                 testProvider(updatedProvider)
             }
         }
+    }
+
+    suspend fun fetchModelsForDialog(
+        providerType: String,
+        baseUrl: String,
+        apiKey: String
+    ): Result<List<String>> {
+        return container.aiClient.fetchModelsForProvider(providerType, baseUrl, apiKey)
     }
 
     fun getProviderApiKeyMasked(providerId: String): String {
@@ -388,41 +408,46 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             _providerTestStatus.value = _providerTestStatus.value + (provider.id to TestStatus.Testing)
             val key = container.keyVault.getSecret(SecureKeyVault.providerSlot(provider.id))
-            if (provider.providerType == "gemini") {
-                val modelsRes = container.aiClient.fetchGeminiModels(provider.baseUrl, key.orEmpty())
-                val status = modelsRes.fold(
-                    onSuccess = { liveModels ->
-                        if (liveModels.isNotEmpty()) {
-                            val currentDefault = provider.defaultModel
-                            val bestDefault = if (currentDefault in liveModels) currentDefault else liveModels.first()
-                            val cleanBase = container.aiClient.normalizeGeminiBaseUrl(provider.baseUrl)
-                            container.database.providerDao().upsert(
-                                provider.copy(
-                                    baseUrl = cleanBase,
-                                    defaultModel = bestDefault,
-                                    availableModelsCsv = liveModels.take(16).joinToString(",")
-                                )
-                            )
-                            val p = prefs.value
-                            if (p.selectedProviderId == provider.id && p.selectedModelId !in liveModels) {
-                                container.preferences.setSelectedModel(provider.id, bestDefault)
-                            }
-                            TestStatus.Success("OK • ${liveModels.size} models")
+            val modelsRes = container.aiClient.fetchModelsForProvider(
+                providerType = provider.providerType,
+                baseUrl = provider.baseUrl,
+                apiKey = key.orEmpty()
+            )
+            val status = modelsRes.fold(
+                onSuccess = { liveModels ->
+                    if (liveModels.isNotEmpty()) {
+                        val currentDefault = provider.defaultModel
+                        val bestDefault = if (currentDefault in liveModels) currentDefault else liveModels.first()
+                        val cleanBase = if (provider.providerType == "gemini") {
+                            container.aiClient.normalizeGeminiBaseUrl(provider.baseUrl)
                         } else {
-                            TestStatus.Success("OK (no generateContent models found)")
+                            provider.baseUrl.trim().trimEnd('/')
                         }
-                    },
-                    onFailure = { TestStatus.Error(it.localizedMessage ?: "Failed") }
-                )
-                _providerTestStatus.value = _providerTestStatus.value + (provider.id to status)
-            } else {
-                val res = container.aiClient.testConnection(provider, key)
-                val status = res.fold(
-                    onSuccess = { TestStatus.Success(it) },
-                    onFailure = { TestStatus.Error(it.localizedMessage ?: "Failed") }
-                )
-                _providerTestStatus.value = _providerTestStatus.value + (provider.id to status)
-            }
+                        container.database.providerDao().upsert(
+                            provider.copy(
+                                baseUrl = cleanBase,
+                                defaultModel = bestDefault,
+                                availableModelsCsv = liveModels.take(30).joinToString(",")
+                            )
+                        )
+                        val p = prefs.value
+                        if (p.selectedProviderId == provider.id && p.selectedModelId !in liveModels) {
+                            container.preferences.setSelectedModel(provider.id, bestDefault)
+                        }
+                        TestStatus.Success("OK • ${liveModels.size} models")
+                    } else {
+                        TestStatus.Success("OK")
+                    }
+                },
+                onFailure = {
+                    val fallback = container.aiClient.testConnection(provider, key)
+                    fallback.fold(
+                        onSuccess = { TestStatus.Success(it) },
+                        onFailure = { e -> TestStatus.Error(e.localizedMessage ?: "Failed") }
+                    )
+                }
+            )
+            _providerTestStatus.value = _providerTestStatus.value + (provider.id to status)
         }
     }
 

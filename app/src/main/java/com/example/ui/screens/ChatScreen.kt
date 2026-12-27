@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.EditText
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,31 +19,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Stop
@@ -46,17 +51,21 @@ import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,13 +74,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.data.local.McpServerEntity
 import com.example.data.local.MessageEntity
@@ -85,9 +96,11 @@ import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.SkyCyan
 import com.example.ui.theme.TerminalEmerald
 import com.example.ui.theme.ThemeMode
+import com.example.ui.viewmodel.TestStatus
 import com.google.firebase.auth.FirebaseUser
 import java.util.Calendar
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
     prefs: OmniPrefs,
@@ -99,7 +112,12 @@ fun ChatScreen(
     currentUser: FirebaseUser?,
     isStreaming: Boolean,
     hasActiveKey: Boolean,
-    draftState: TextFieldState,
+    configuredKeys: Set<String>,
+    hasKeyForProvider: (ProviderConfigEntity) -> Boolean,
+    providerTestStatuses: Map<String, TestStatus>,
+    onRefreshProviderModels: (ProviderConfigEntity) -> Unit,
+    initialDraft: String,
+    onDraftChanged: (String) -> Unit,
     onOpenDrawer: () -> Unit,
     onSendMessage: (String) -> Boolean,
     onStopStreaming: () -> Unit,
@@ -125,7 +143,25 @@ fun ChatScreen(
     var showContextMenu by remember { mutableStateOf(false) }
     var showPlusMenu by remember { mutableStateOf(false) }
 
-    val selectedProvider = providers.firstOrNull { it.id == prefs.selectedProviderId } ?: providers.firstOrNull()
+    var draftText by remember { mutableStateOf(initialDraft) }
+    var pendingText by remember { mutableStateOf<String?>(null) }
+    var commandVersion by remember { mutableIntStateOf(0) }
+    fun setComposerText(text: String) {
+        draftText = text
+        onDraftChanged(text)
+        pendingText = text
+        commandVersion++
+    }
+
+    val readyProviders = remember(providers, configuredKeys) {
+        providers.filter { it.providerType == "ollama" || hasKeyForProvider(it) }
+    }
+    val unconfiguredProviders = remember(providers, configuredKeys) {
+        providers.filter { it.providerType != "ollama" && !hasKeyForProvider(it) }
+    }
+    val selectedProvider = providers.firstOrNull { it.id == prefs.selectedProviderId }
+        ?: readyProviders.firstOrNull()
+        ?: providers.firstOrNull()
     val selectedModel = prefs.selectedModelId.ifBlank { selectedProvider?.defaultModel.orEmpty() }
     val activeSkillsCount = skills.count { it.isInstalled && it.isEnabled }
     val activeMcpCount = mcpServers.count { it.isEnabled }
@@ -494,33 +530,69 @@ fun ChatScreen(
                             .padding(start = 18.dp, end = 10.dp, top = 14.dp, bottom = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        BasicTextField(
-                            state = draftState,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = primaryText),
-                            cursorBrush = SolidColor(SkyCyan),
-                            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 5),
-                            decorator = { innerTextField ->
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(end = 8.dp)
-                                        .heightIn(min = 36.dp),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (draftState.text.isEmpty()) {
-                                        Text(
-                                            text = if (!isOnline && !isLocalProvider) strings.offlineChatHint else strings.describeTaskHint,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = mutedText,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                        val inputHint = if (!isOnline && !isLocalProvider) strings.offlineChatHint else strings.describeTaskHint
+                        AndroidView(
+                            factory = { ctx ->
+                                EditText(ctx).apply {
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.WRAP_CONTENT
+                                    )
+                                    background = null
+                                    setPadding(0, 8, 12, 8)
+                                    gravity = Gravity.TOP or Gravity.START
+                                    inputType = InputType.TYPE_CLASS_TEXT or
+                                        InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                                        InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                                    minLines = 1
+                                    maxLines = 5
+                                    isVerticalScrollBarEnabled = true
+                                    textSize = 15.5f
+                                    runCatching {
+                                        typeface = ResourcesCompat.getFont(ctx, R.font.noto_sans_thai)
                                     }
-                                    innerTextField()
+                                    hint = inputHint
+                                    contentDescription = inputHint
+                                    setTextColor(primaryText.toArgb())
+                                    setHintTextColor(mutedText.toArgb())
+                                    highlightColor = SkyCyan.copy(alpha = 0.25f).toArgb()
+                                    if (draftText.isNotEmpty()) {
+                                        setText(draftText)
+                                        setSelection(text.length)
+                                    }
+                                    tag = commandVersion
+                                    addTextChangedListener(object : TextWatcher {
+                                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                                        override fun afterTextChanged(s: Editable?) {
+                                            val current = s?.toString().orEmpty()
+                                            if (current != draftText) {
+                                                draftText = current
+                                                onDraftChanged(current)
+                                            }
+                                        }
+                                    })
+                                }
+                            },
+                            update = { editText ->
+                                editText.hint = inputHint
+                                editText.contentDescription = inputHint
+                                editText.setTextColor(primaryText.toArgb())
+                                editText.setHintTextColor(mutedText.toArgb())
+                                // Only replace text when explicitly commanded (clear after send / quick suggestion)
+                                val lastHandled = editText.tag as? Int ?: 0
+                                if (lastHandled != commandVersion) {
+                                    val target = pendingText.orEmpty()
+                                    editText.tag = commandVersion
+                                    if (editText.text?.toString() != target) {
+                                        editText.setText(target)
+                                        editText.setSelection(editText.text?.length ?: 0)
+                                    }
                                 }
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 40.dp)
                                 .testTag("chat_message_input")
                         )
 
@@ -555,7 +627,7 @@ fun ChatScreen(
                                             text = { Text(strings.promptSuggest1, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) },
                                             onClick = {
-                                                draftState.setTextAndPlaceCursorAtEnd(strings.promptSuggest1)
+                                                setComposerText(strings.promptSuggest1)
                                                 showPlusMenu = false
                                             }
                                         )
@@ -563,7 +635,7 @@ fun ChatScreen(
                                             text = { Text(strings.promptSuggest2, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) },
                                             onClick = {
-                                                draftState.setTextAndPlaceCursorAtEnd(strings.promptSuggest2)
+                                                setComposerText(strings.promptSuggest2)
                                                 showPlusMenu = false
                                             }
                                         )
@@ -571,7 +643,7 @@ fun ChatScreen(
                                             text = { Text(strings.promptSuggest3, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             leadingIcon = { Icon(Icons.Outlined.Terminal, null) },
                                             onClick = {
-                                                draftState.setTextAndPlaceCursorAtEnd(strings.promptSuggest3)
+                                                setComposerText(strings.promptSuggest3)
                                                 showPlusMenu = false
                                             }
                                         )
@@ -615,44 +687,15 @@ fun ChatScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.widthIn(max = 126.dp)
                                             )
-                                            Text(
-                                                text = if (isLocalProvider) "LAN" else if (hasActiveKey) strings.keyReadyLabel else "KEY",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (isLocalProvider || hasActiveKey) TerminalEmerald else AmberWarning
-                                            )
-                                        }
-                                    }
-
-                                    DropdownMenu(
-                                        expanded = showModelMenu,
-                                        onDismissRequest = { showModelMenu = false },
-                                        modifier = Modifier.widthIn(min = 240.dp, max = 320.dp)
-                                    ) {
-                                        providers.forEach { provider ->
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = provider.name,
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        color = MaterialTheme.colorScheme.primary
-                                                    )
-                                                },
-                                                onClick = {},
-                                                enabled = false
-                                            )
-                                            provider.models.forEach { model ->
-                                                DropdownMenuItem(
-                                                    text = { Text(model, style = MaterialTheme.typography.labelMedium) },
-                                                    onClick = {
-                                                        onSelectModel(provider.id, model)
-                                                        showModelMenu = false
-                                                    }
-                                                )
-                                            }
-                                            HorizontalDivider()
-                                        }
+                                        Icon(
+                                            Icons.Outlined.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = mutedText,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                     }
                                 }
+                            }
 
                                 // Shield Key Status Icon
                                 IconButton(
@@ -669,9 +712,7 @@ fun ChatScreen(
                             }
 
                             // Circular Up-Arrow Send Button (↑)
-                            val canSend by remember(draftState) {
-                                derivedStateOf { draftState.text.isNotBlank() }
-                            }
+                            val canSend = draftText.isNotBlank()
                             Surface(
                                 shape = CircleShape,
                                 color = when {
@@ -688,7 +729,10 @@ fun ChatScreen(
                                         if (isStreaming) {
                                             onStopStreaming()
                                         } else {
-                                            onSendMessage(draftState.text.toString())
+                                            val ok = onSendMessage(draftText)
+                                            if (ok) {
+                                                setComposerText("")
+                                            }
                                         }
                                     }
                                     .testTag(if (isStreaming) "chat_stop_button" else "chat_send_button")
@@ -705,6 +749,306 @@ fun ChatScreen(
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showModelMenu) {
+        ModelPickerBottomSheet(
+            readyProviders = readyProviders,
+            unconfiguredProviders = unconfiguredProviders,
+            selectedProviderId = selectedProvider?.id.orEmpty(),
+            selectedModelId = selectedModel,
+            providerTestStatuses = providerTestStatuses,
+            isDark = isDark,
+            onDismiss = { showModelMenu = false },
+            onSelectModel = { pId, mId ->
+                onSelectModel(pId, mId)
+                showModelMenu = false
+            },
+            onRefreshProvider = onRefreshProviderModels,
+            onOpenSettings = {
+                showModelMenu = false
+                onOpenSettings()
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModelPickerBottomSheet(
+    readyProviders: List<ProviderConfigEntity>,
+    unconfiguredProviders: List<ProviderConfigEntity>,
+    selectedProviderId: String,
+    selectedModelId: String,
+    providerTestStatuses: Map<String, TestStatus>,
+    isDark: Boolean,
+    onDismiss: () -> Unit,
+    onSelectModel: (String, String) -> Unit,
+    onRefreshProvider: (ProviderConfigEntity) -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+
+    val cardBg = if (isDark) Color(0xFF141B26) else Color(0xFFF1F5F9)
+    val cardBorder = if (isDark) Color(0xFF253245) else Color(0xFFD5DFEB)
+    val mutedText = if (isDark) Color(0xFF8C97A8) else Color(0xFF64748B)
+
+    val filteredReady = remember(readyProviders, query) {
+        val q = query.trim()
+        if (q.isEmpty()) readyProviders
+        else readyProviders.mapNotNull { p ->
+            val matchedModels = p.models.filter { it.contains(q, true) || p.name.contains(q, true) }
+            if (matchedModels.isEmpty()) null else p.copy(availableModelsCsv = matchedModels.joinToString(","))
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = if (isDark) Color(0xFF0D131C) else Color.White,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Sheet Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SkyCyan.copy(alpha = 0.14f),
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = SkyCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = strings.selectModel,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                        Text(
+                            text = "${strings.configuredProvidersHeader}: ${readyProviders.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TerminalEmerald
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("model_sheet_settings_button")
+                ) {
+                    Icon(
+                        Icons.Outlined.Settings,
+                        contentDescription = strings.navSettings,
+                        tint = mutedText
+                    )
+                }
+            }
+
+            // Search Bar for live model lists
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text(strings.selectModel, style = MaterialTheme.typography.bodySmall) },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("model_sheet_search_input")
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (filteredReady.isNotEmpty()) {
+                    items(filteredReady, key = { it.id }) { provider ->
+                        val status = providerTestStatuses[provider.id]
+                        val isRefreshing = status is TestStatus.Testing
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            if (provider.providerType == "ollama") Icons.Outlined.Computer else Icons.Outlined.Cloud,
+                                            contentDescription = null,
+                                            tint = if (provider.providerType == "ollama") TerminalEmerald else SkyCyan,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = provider.name,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (provider.providerType == "ollama") strings.providerReadyOffline else strings.providerKeySaved,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TerminalEmerald
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { onRefreshProvider(provider) },
+                                        enabled = !isRefreshing,
+                                        modifier = Modifier.testTag("refresh_models_${provider.id}")
+                                    ) {
+                                        if (isRefreshing) {
+                                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = SkyCyan)
+                                        } else {
+                                            Icon(
+                                                Icons.Outlined.Refresh,
+                                                contentDescription = strings.fetchModelsBtn,
+                                                tint = SkyCyan,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(color = cardBorder.copy(alpha = 0.7f))
+
+                                provider.models.forEach { model ->
+                                    val isSelected = provider.id == selectedProviderId && model == selectedModelId
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isSelected) SkyCyan.copy(alpha = 0.14f) else Color.Transparent,
+                                        border = if (isSelected) BorderStroke(1.dp, SkyCyan.copy(alpha = 0.5f)) else null,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { onSelectModel(provider.id, model) }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = model,
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                                ),
+                                                color = if (isSelected) SkyCyan else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (isSelected) {
+                                                Icon(
+                                                    Icons.Outlined.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = SkyCyan,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (unconfiguredProviders.isNotEmpty() && query.isBlank()) {
+                    item(key = "unconfigured_header") {
+                        Text(
+                            text = strings.providerKeyMissing,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = mutedText,
+                            modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+                        )
+                    }
+                    items(unconfiguredProviders, key = { "u_${it.id}" }) { provider ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = cardBg.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, cardBorder.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(onClick = onOpenSettings)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Key,
+                                        contentDescription = null,
+                                        tint = AmberWarning,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = provider.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = strings.setupKeyToUse,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AmberWarning
+                                )
                             }
                         }
                     }
