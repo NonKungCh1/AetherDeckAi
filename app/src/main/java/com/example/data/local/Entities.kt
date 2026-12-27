@@ -53,7 +53,10 @@ data class ProviderConfigEntity(
     val requiresApiKey: Boolean = true
 ) {
     val models: List<String>
-        get() = availableModelsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        get() = (listOf(defaultModel) + availableModelsCsv.split(","))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
 }
 
 @Entity(tableName = "mcp_servers")

@@ -89,7 +89,7 @@ fun PermissionOnboardingScreen(
             }
         )
     }
-    var imageTested by remember { mutableStateOf(false) }
+    var imagesAllowed by remember { mutableStateOf(false) }
 
     val notifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -101,15 +101,6 @@ fun PermissionOnboardingScreen(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) onGrantFolderAccess(uri)
-    }
-
-    val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            imageTested = true
-            onImageTested(uri)
-        }
     }
 
     val bgBrush = Brush.verticalGradient(
@@ -191,7 +182,7 @@ fun PermissionOnboardingScreen(
                 testTag = "perm_request_notifications_button"
             )
 
-            // 2. Folder access card (Play-compliant SAF OpenDocumentTree)
+            // 2. Folder access card (1-tap system folder approval via Play-compliant SAF)
             val hasFolder = authorizedFolderName.isNotBlank()
             PermissionOnboardingCard(
                 icon = Icons.Outlined.FolderOpen,
@@ -204,32 +195,28 @@ fun PermissionOnboardingScreen(
                 },
                 statusText = if (hasFolder) strings.permGrantedBadge else null,
                 statusColor = TerminalEmerald,
-                actionLabel = strings.permSelectFolderBtn,
-                actionEnabled = true,
+                actionLabel = if (hasFolder) strings.permGrantedBadge else strings.permSelectFolderBtn,
+                actionEnabled = !hasFolder,
                 onAction = {
                     runCatching { folderLauncher.launch(null) }
                 },
                 testTag = "perm_request_folder_button"
             )
 
-            // 3. Images card (Play-compliant zero-permission Photo Picker)
+            // 3. Images card (1-tap enable — zero-permission Android Photo Picker supports all & multiple photos)
             PermissionOnboardingCard(
                 icon = Icons.Outlined.Image,
                 accentColor = TerminalEmerald,
                 title = strings.permImagesTitle,
                 description = strings.permImagesDesc,
-                statusText = strings.permReadyBadge,
-                statusColor = if (imageTested) TerminalEmerald else SkyCyan,
-                actionLabel = strings.permVerifyImagesBtn,
-                actionEnabled = true,
+                statusText = if (imagesAllowed) strings.permGrantedBadge else strings.permReadyBadge,
+                statusColor = if (imagesAllowed) TerminalEmerald else SkyCyan,
+                actionLabel = if (imagesAllowed) strings.permGrantedBadge else strings.permVerifyImagesBtn,
+                actionEnabled = !imagesAllowed,
                 onAction = {
-                    runCatching {
-                        imagePickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    }
+                    imagesAllowed = true
                 },
-                testTag = "perm_test_images_button"
+                testTag = "perm_allow_images_button"
             )
 
             Spacer(Modifier.height(8.dp))

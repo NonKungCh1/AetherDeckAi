@@ -179,8 +179,8 @@ fun ChatScreen(
     var showOutsidePermDialog by remember { mutableStateOf(false) }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri -> if (uri != null) onAttachUri(uri) }
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris -> uris.forEach { onAttachUri(it) } }
 
     val audioPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -1417,22 +1417,43 @@ private fun ModelGroupEditorDialog(
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var selected by remember { mutableStateOf(initial?.members.orEmpty()) }
     var synthIndex by remember { mutableIntStateOf(initial?.synthesizerIndex ?: 0) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedProviderFilter by remember { mutableStateOf<String?>(null) }
 
-    val availableChoices = remember(readyProviders) {
+    val allChoices = remember(readyProviders) {
         readyProviders.flatMap { p ->
-            p.models.take(8).map { m -> p to m }
+            p.models.map { m -> p to m }
+        }
+    }
+
+    val filteredChoices = remember(allChoices, searchQuery, selectedProviderFilter) {
+        val q = searchQuery.trim()
+        allChoices.filter { (provider, model) ->
+            val matchProvider = selectedProviderFilter == null || provider.id == selectedProviderFilter
+            val matchQuery = q.isEmpty() ||
+                model.contains(q, ignoreCase = true) ||
+                provider.name.contains(q, ignoreCase = true)
+            matchProvider && matchQuery
         }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) strings.createGroupBtn else strings.editGroupTitle) },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(if (initial == null) strings.createGroupBtn else strings.editGroupTitle)
+                Text(
+                    text = "${strings.groupTotalModelsLabel}: ${allChoices.size} • ${strings.groupSelectedCountLabel}: ${selected.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SkyCyan
+                )
+            }
+        },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .widthIn(max = 460.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedTextField(
@@ -1444,66 +1465,120 @@ private fun ModelGroupEditorDialog(
                         .fillMaxWidth()
                         .testTag("group_name_input")
                 )
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text(strings.groupSearchHint, style = MaterialTheme.typography.bodySmall) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("group_model_search_input")
+                )
+
+                if (readyProviders.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedProviderFilter == null,
+                            onClick = { selectedProviderFilter = null },
+                            label = {
+                                Text("${strings.groupAllProvidersLabel} (${allChoices.size})", maxLines = 1)
+                            }
+                        )
+                        readyProviders.forEach { p ->
+                            FilterChip(
+                                selected = selectedProviderFilter == p.id,
+                                onClick = {
+                                    selectedProviderFilter = if (selectedProviderFilter == p.id) null else p.id
+                                },
+                                label = {
+                                    Text("${p.name} (${p.models.size})", maxLines = 1)
+                                }
+                            )
+                        }
+                    }
+                }
+
                 Text(
                     text = strings.selectGroupMembersHint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (availableChoices.isEmpty()) {
+
+                if (allChoices.isEmpty()) {
                     Text(
                         text = strings.groupNoReadyMembers,
                         style = MaterialTheme.typography.bodySmall,
                         color = AmberWarning
                     )
                 } else {
-                    availableChoices.forEach { (provider, model) ->
-                        val member = ModelGroupMember(provider.id, model)
-                        val checked = member in selected
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (checked) TerminalEmerald.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(
-                                1.dp,
-                                if (checked) TerminalEmerald.copy(alpha = 0.5f)
-                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    selected = if (checked) selected - member else selected + member
-                                    if (synthIndex >= selected.size) synthIndex = 0
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = checked,
-                                    onCheckedChange = { isChecked ->
-                                        selected = if (isChecked) selected + member else selected - member
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp, max = 280.dp)
+                            .testTag("group_models_list"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(
+                            items = filteredChoices,
+                            key = { (provider, model) -> "${provider.id}::$model" }
+                        ) { (provider, model) ->
+                            val member = ModelGroupMember(provider.id, model)
+                            val checked = member in selected
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (checked) TerminalEmerald.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (checked) TerminalEmerald.copy(alpha = 0.5f)
+                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        selected = if (checked) selected - member else selected + member
                                         if (synthIndex >= selected.size) synthIndex = 0
                                     }
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = model,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { isChecked ->
+                                            selected = if (isChecked) selected + member else selected - member
+                                            if (synthIndex >= selected.size) synthIndex = 0
+                                        }
                                     )
-                                    Text(
-                                        text = provider.name,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = model,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = provider.name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
+
                 if (selected.size >= 2) {
                     Text(
                         text = strings.leadModelLabel,

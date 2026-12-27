@@ -294,6 +294,10 @@ interface OmniStrings {
     val groupNoReadyMembers: String
     val groupSummaryHeader: String
     val groupThinkingLabel: String
+    val groupSearchHint: String
+    val groupAllProvidersLabel: String
+    val groupSelectedCountLabel: String
+    val groupTotalModelsLabel: String
 
     // First-launch Permissions & Notifications
     val permOnboardingTitle: String
@@ -620,20 +624,24 @@ object ThaiStrings : OmniStrings {
     override val groupNoReadyMembers = "ไม่มีโมเดลในกลุ่มที่ตั้งค่า API Key ไว้"
     override val groupSummaryHeader = "ข้อสรุปรวม"
     override val groupThinkingLabel = "กำลังให้โมเดลในกลุ่มช่วยกันคิด..."
+    override val groupSearchHint = "ค้นหาโมเดลหรือผู้ให้บริการ..."
+    override val groupAllProvidersLabel = "ทั้งหมด"
+    override val groupSelectedCountLabel = "เลือกแล้ว"
+    override val groupTotalModelsLabel = "โมเดลทั้งหมด"
 
     override val permOnboardingTitle = "ตั้งค่าสิทธิ์การใช้งาน"
-    override val permOnboardingSubtitle = "อนุญาตสิทธิ์ที่จำเป็นเพียงครั้งเดียว เพื่อให้ AetherDeckAi แจ้งเตือนและทำงานกับไฟล์หรือรูปภาพได้สะดวก (ตามมาตรฐานความปลอดภัย Android)"
+    override val permOnboardingSubtitle = "อนุญาตสิทธิ์ที่จำเป็นเพียงครั้งเดียว เพื่อให้ AetherDeckAi แจ้งเตือนและทำงานกับไฟล์หรือรูปภาพได้สะดวก"
     override val permNotifTitle = "การแจ้งเตือน"
     override val permNotifDesc = "แจ้งเตือนเมื่อ AI ตอบกลับเสร็จตอนพับแอป นำเข้าสกิลเสร็จ หรือสถานะการเชื่อมต่อ MCP เปลี่ยน"
-    override val permFolderTitle = "เข้าถึงโฟลเดอร์ไฟล์"
-    override val permFolderDesc = "เลือกโฟลเดอร์ที่คุณอนุญาตด้วยตนเอง (SAF) ให้ AI อ่านไฟล์ได้โดยไม่ต้องขอสิทธิ์เข้าถึงทั้งเครื่อง"
-    override val permImagesTitle = "เข้าถึงรูปภาพ"
-    override val permImagesDesc = "ใช้ตัวเลือกรูปภาพของ Android (Photo Picker) ที่ปลอดภัย เลือกเฉพาะรูปที่คุณต้องการแนบให้ AI"
+    override val permFolderTitle = "สิทธิ์เข้าถึงไฟล์"
+    override val permFolderDesc = "กดอนุญาตเพียงครั้งเดียวเพื่อเปิดโฟลเดอร์ไฟล์ให้ AI อ่านได้ทุกไฟล์ภายในโดยไม่ต้องมานั่งเลือกทีละไฟล์ (ตามมาตรฐานความปลอดภัยของ Android)"
+    override val permImagesTitle = "สิทธิ์ใช้รูปภาพ"
+    override val permImagesDesc = "กดอนุญาตเพื่อพร้อมแนบรูปภาพได้ทุกรูปและหลายรูปพร้อมกันทันทีจากคลังภาพ (ใช้ Android Photo Picker ไม่ต้องขอสิทธิ์เข้าถึงทั้งเครื่อง)"
     override val permAllowBtn = "อนุญาตการแจ้งเตือน"
     override val permGrantedBadge = "อนุญาตแล้ว"
     override val permReadyBadge = "พร้อมใช้งาน"
-    override val permSelectFolderBtn = "เลือกโฟลเดอร์"
-    override val permVerifyImagesBtn = "ทดสอบเลือกรูป"
+    override val permSelectFolderBtn = "อนุญาตเข้าถึงไฟล์"
+    override val permVerifyImagesBtn = "อนุญาตใช้รูปภาพทุกรูป"
     override val permContinueBtn = "เริ่มใช้งาน"
     override val permSkipBtn = "ข้ามไปก่อน"
     override val permNotifSettingsTitle = "สิทธิ์การแจ้งเตือน"
@@ -944,20 +952,24 @@ object EnglishStrings : OmniStrings {
     override val groupNoReadyMembers = "No models in this group have an API key configured"
     override val groupSummaryHeader = "Combined Conclusion"
     override val groupThinkingLabel = "Multiple AI models are thinking together..."
+    override val groupSearchHint = "Search models or providers..."
+    override val groupAllProvidersLabel = "All"
+    override val groupSelectedCountLabel = "Selected"
+    override val groupTotalModelsLabel = "Total models"
 
     override val permOnboardingTitle = "Set Up Permissions"
-    override val permOnboardingSubtitle = "Configure notifications, folder access, and images once so AetherDeckAi works smoothly while following Android privacy standards."
+    override val permOnboardingSubtitle = "Configure notifications, files, and images once so AetherDeckAi works smoothly while staying Android-safe."
     override val permNotifTitle = "Notifications"
     override val permNotifDesc = "Get notified when AI replies finish in the background, skills finish importing, or MCP status changes."
-    override val permFolderTitle = "File & Folder Access"
-    override val permFolderDesc = "Pick a specific folder via Android SAF so AI can read approved files without broad storage permissions."
-    override val permImagesTitle = "Images"
-    override val permImagesDesc = "Uses Android's zero-permission Photo Picker so you choose only the images you share with AI."
+    override val permFolderTitle = "File Access"
+    override val permFolderDesc = "Tap once to allow a folder so AI can read all files inside without picking them one by one (Android SAF privacy standard)."
+    override val permImagesTitle = "All Images Access"
+    override val permImagesDesc = "Tap allow to immediately pick any or multiple photos from your entire gallery via Android's zero-permission Photo Picker."
     override val permAllowBtn = "Allow Notifications"
     override val permGrantedBadge = "Allowed"
     override val permReadyBadge = "Ready"
-    override val permSelectFolderBtn = "Choose Folder"
-    override val permVerifyImagesBtn = "Test Photo Picker"
+    override val permSelectFolderBtn = "Allow File Access"
+    override val permVerifyImagesBtn = "Allow All Images"
     override val permContinueBtn = "Continue"
     override val permSkipBtn = "Skip for now"
     override val permNotifSettingsTitle = "Notification Permission"
