@@ -340,6 +340,7 @@
       const name = String(asset.name || "").toLowerCase();
       if (!isAllowedHttpsUrl(asset.browser_download_url, ALLOWED_DOWNLOAD_HOSTS)) return false;
       if (os === "windows") return name.endsWith(".exe") || name.endsWith(".msi");
+      if (os === "extension") return name.includes("extension") && name.endsWith(".zip");
       if (os === "macos") return name.endsWith(".dmg") || name.endsWith(".pkg");
       if (os === "linux") return name.endsWith(".appimage") || name.endsWith(".deb") || name.endsWith(".tar.gz");
       return false;
@@ -348,20 +349,25 @@
 
   function activateDesktopButtons(allAssets) {
     let anyActive = false;
-    ["windows", "macos", "linux"].forEach((os) => {
+    ["windows", "extension", "macos", "linux"].forEach((os) => {
       const row = document.querySelector(`.desktop-row[data-os="${os}"]`);
       if (!row) return;
       const btn = row.querySelector(".desktop-dl-btn");
+      const subtitle = row.querySelector(".desktop-row__info span");
       if (!btn) return;
       const asset = pickDesktopAsset(allAssets, os);
       if (asset) {
         anyActive = true;
         btn.href = asset.browser_download_url;
+        btn.removeAttribute("download");
         btn.setAttribute("rel", "noopener noreferrer");
         btn.removeAttribute("aria-disabled");
         btn.classList.remove("disabled", "btn--outline");
         btn.classList.add("btn--primary");
         btn.textContent = `${t("downloadReady")} (${formatBytes(asset.size)})`;
+        if (os === "windows" && subtitle) {
+          subtitle.textContent = `${asset.name} (${formatBytes(asset.size)})`;
+        }
       }
     });
 

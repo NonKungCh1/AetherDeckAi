@@ -163,8 +163,13 @@ async function main() {
       "--sentinel-fuse",
       "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2"
     ];
-    const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
-    execFileSync(npxCmd, postjectArgs, { stdio: "inherit" });
+    if (process.platform === "win32") {
+      // Node.js 20.12+/22 blocks spawning .cmd without shell: true (CVE-2024-27980 / EINVAL).
+      const quote = (s) => (/\s/.test(s) ? `"${s}"` : s);
+      execFileSync("npx.cmd", postjectArgs.map(quote), { stdio: "inherit", shell: true });
+    } else {
+      execFileSync("npx", postjectArgs, { stdio: "inherit" });
+    }
 
     // Verify valid Windows PE ("MZ") header
     const fd = fs.openSync(outExe, "r");
@@ -175,16 +180,39 @@ async function main() {
       throw new Error("Generated file does not have a valid Windows PE (MZ) header!");
     }
 
-    const docsOutExe = path.join(DOCS_DOWNLOADS_DIR, EXE_NAME);
-    fs.copyFileSync(outExe, docsOutExe);
+    // Keep raw .exe in release/ for GitHub Releases, and place a ~32MB zipped .exe in docs/downloads/
+    // so GitHub/Pages pushes never drop the 84MB uncompressed binary.
+    const zipName = `AetherDeckAi-Desktop-${VERSION}-win-x64.zip`;
+    const docsZipPath = path.join(DOCS_DOWNLOADS_DIR, zipName);
+    if (fs.existsSync(docsZipPath)) fs.unlinkSync(docsZipPath);
+    if (process.platform === "win32") {
+      execFileSync(
+        "powershell",
+        [
+          "-NoProfile",
+          "-Command",
+          `Compress-Archive -Path '${outExe.replace(/'/g, "''")}' -DestinationPath '${docsZipPath.replace(/'/g, "''")}' -Force`
+        ],
+        { stdio: "inherit" }
+      );
+    } else {
+      execFileSync("zip", ["-j", "-9", docsZipPath, outExe], { stdio: "inherit" });
+    }
+
+    const oldDocsExe = path.join(DOCS_DOWNLOADS_DIR, EXE_NAME);
+    if (fs.existsSync(oldDocsExe)) fs.unlinkSync(oldDocsExe);
 
     const stat = fs.statSync(outExe);
+    const zipStat = fs.statSync(docsZipPath);
     const sha256 = crypto.createHash("sha256").update(fs.readFileSync(outExe)).digest("hex");
+    const zipSha256 = crypto.createHash("sha256").update(fs.readFileSync(docsZipPath)).digest("hex");
     console.log("\n=== BUILD SUCCESS ===");
-    console.log(`Output : ${outExe}`);
-    console.log(`Copy   : ${docsOutExe}`);
+    console.log(`EXE    : ${outExe}`);
     console.log(`Size   : ${(stat.size / (1024 * 1024)).toFixed(1)} MB (${stat.size} bytes)`);
     console.log(`SHA256 : ${sha256}`);
+    console.log(`ZIP    : ${docsZipPath}`);
+    console.log(`ZSize  : ${(zipStat.size / (1024 * 1024)).toFixed(1)} MB (${zipStat.size} bytes)`);
+    console.log(`ZSHA256: ${zipSha256}`);
   } finally {
     fs.rmSync(BUILD_DIR, { recursive: true, force: true });
   }

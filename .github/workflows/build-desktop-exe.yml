@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   build-windows-exe:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
@@ -20,26 +20,35 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Build standalone Windows EXE
-        working-directory: desktop
-        run: node build-exe.mjs
-
-      - name: Compute EXE SHA-256
-        id: exe_meta
-        shell: pwsh
+      - name: Build standalone Windows EXE + ZIP + Extension ZIP
         run: |
-          $exe = Get-Item "release/AetherDeckAi-Desktop-*.exe" | Select-Object -First 1
-          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "name=$($exe.Name)"
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "sha256=$hash"
+          node desktop/build-exe.mjs
+          rm -f /tmp/AetherDeckAi-Extension-1.0.0-bata.zip
+          zip -r release/AetherDeckAi-Extension-1.0.0-bata.zip browser-extension
+
+      - name: Compute checksums
+        id: exe_meta
+        run: |
+          EXE_FILE=$(ls release/AetherDeckAi-Desktop-*.exe | head -n 1)
+          ZIP_FILE=$(ls docs/downloads/AetherDeckAi-Desktop-*-win-x64.zip | head -n 1)
+          EXT_FILE="release/AetherDeckAi-Extension-1.0.0-bata.zip"
+          EXE_NAME=$(basename "$EXE_FILE")
+          ZIP_NAME=$(basename "$ZIP_FILE")
+          cp -f "$ZIP_FILE" "release/$ZIP_NAME"
+          EXE_SHA=$(sha256sum "$EXE_FILE" | awk '{print $1}')
+          ZIP_SHA=$(sha256sum "$ZIP_FILE" | awk '{print $1}')
+          echo "exe_name=$EXE_NAME" >> "$GITHUB_OUTPUT"
+          echo "zip_name=$ZIP_NAME" >> "$GITHUB_OUTPUT"
+          echo "exe_sha256=$EXE_SHA" >> "$GITHUB_OUTPUT"
+          echo "zip_sha256=$ZIP_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.exe_meta.outputs.name }}
-          path: release/${{ steps.exe_meta.outputs.name }}
+          name: ${{ steps.exe_meta.outputs.exe_name }}
+          path: release/${{ steps.exe_meta.outputs.exe_name }}
 
-      - name: Publish EXE to GitHub Releases
+      - name: Publish Desktop EXE & Extension to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: desktop-v1.0.0-bata
@@ -47,5 +56,9 @@ jobs:
           prerelease: true
           body: |
             AetherDeckAi Desktop Companion 1.0.0-bata for Windows x64 (Standalone EXE, no Node.js required)
-            SHA-256: `${{ steps.exe_meta.outputs.sha256 }}`
-          files: release/${{ steps.exe_meta.outputs.name }}
+            - EXE SHA-256: `${{ steps.exe_meta.outputs.exe_sha256 }}`
+            - ZIP SHA-256: `${{ steps.exe_meta.outputs.zip_sha256 }}`
+          files: |
+            release/${{ steps.exe_meta.outputs.exe_name }}
+            release/${{ steps.exe_meta.outputs.zip_name }}
+            release/AetherDeckAi-Extension-1.0.0-bata.zip

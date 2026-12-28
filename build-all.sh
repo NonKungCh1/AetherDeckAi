@@ -24,10 +24,14 @@ node desktop/build-exe.mjs
 
 EXE_PATH="$(ls -t release/AetherDeckAi-Desktop-*.exe | head -n 1)"
 EXE_SHA="$(sha256sum "$EXE_PATH" | awk '{print $1}')"
+EXE_ZIP_PATH="$(ls -t docs/downloads/AetherDeckAi-Desktop-*-win-x64.zip | head -n 1)"
+EXE_ZIP_SHA="$(sha256sum "$EXE_ZIP_PATH" | awk '{print $1}')"
 
 echo ""
 echo "=== ALL BUILDS COMPLETE ==="
-echo "APK : release/${APK_NAME}"
-echo "SHA : ${APK_SHA}"
-echo "EXE : ${EXE_PATH}"
-echo "SHA : ${EXE_SHA}"
+echo "APK     : release/${APK_NAME}"
+echo "APK SHA : ${APK_SHA}"
+echo "EXE     : ${EXE_PATH}"
+echo "EXE SHA : ${EXE_SHA}"
+echo "EXE ZIP : ${EXE_ZIP_PATH}"
+echo "ZIP SHA : ${EXE_ZIP_SHA}"
