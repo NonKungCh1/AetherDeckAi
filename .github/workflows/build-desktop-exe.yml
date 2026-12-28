@@ -1,0 +1,54 @@
+name: Build AetherDeckAi Desktop EXE
+
+on:
+  push:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/build-desktop-exe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build standalone Windows EXE
+        working-directory: desktop
+        run: node build-exe.mjs
+
+      - name: Compute EXE SHA-256
+        id: exe_meta
+        shell: pwsh
+        run: |
+          $exe = Get-Item "release/AetherDeckAi-Desktop-*.exe" | Select-Object -First 1
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "name=$($exe.Name)"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "sha256=$hash"
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.exe_meta.outputs.name }}
+          path: release/${{ steps.exe_meta.outputs.name }}
+
+      - name: Publish EXE to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-v1.0.0-bata
+          name: AetherDeckAi Desktop 1.0.0-bata (Windows EXE)
+          prerelease: true
+          body: |
+            AetherDeckAi Desktop Companion 1.0.0-bata for Windows x64 (Standalone EXE, no Node.js required)
+            SHA-256: `${{ steps.exe_meta.outputs.sha256 }}`
+          files: release/${{ steps.exe_meta.outputs.name }}

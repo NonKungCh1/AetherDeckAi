@@ -250,8 +250,26 @@ function isAuthorized(req, urlObj) {
   return { ok: true, isLocalDashboard, urlObj };
 }
 
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".svg": "image/svg+xml"
+};
+
 function serveStatic(res, reqPath) {
   const clean = reqPath === "/" ? "/index.html" : reqPath;
+  const embedded = globalThis.__EMBEDDED_ASSETS__;
+  if (embedded && Object.prototype.hasOwnProperty.call(embedded, clean)) {
+    const ext = path.extname(clean).toLowerCase();
+    const mime = MIME_TYPES[ext] || "application/octet-stream";
+    const buf = Buffer.from(embedded[clean], "base64");
+    res.writeHead(200, { "Content-Type": mime, "Content-Length": buf.length });
+    res.end(buf);
+    return;
+  }
   const target = path.resolve(PUBLIC_DIR, "." + clean);
   if (!target.startsWith(PUBLIC_DIR + path.sep) && target !== path.join(PUBLIC_DIR, "index.html")) {
     res.writeHead(403);
@@ -264,12 +282,7 @@ function serveStatic(res, reqPath) {
     return;
   }
   const ext = path.extname(target).toLowerCase();
-  const mime =
-    ext === ".html" ? "text/html; charset=utf-8" :
-    ext === ".css" ? "text/css; charset=utf-8" :
-    ext === ".js" ? "application/javascript; charset=utf-8" :
-    ext === ".json" ? "application/json; charset=utf-8" :
-    "application/octet-stream";
+  const mime = MIME_TYPES[ext] || "application/octet-stream";
   res.writeHead(200, { "Content-Type": mime });
   fs.createReadStream(target).pipe(res);
 }
@@ -492,16 +505,41 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+const DASHBOARD_URL = `http://127.0.0.1:${PORT}`;
+
+function maybeOpenDashboard() {
+  if (process.platform === "win32" && !process.env.NO_OPEN) {
+    try {
+      openUrlNative(DASHBOARD_URL);
+    } catch {
+      // ignore if browser cannot be launched automatically
+    }
+  }
+}
+
+server.on("error", (err) => {
+  if (err && err.code === "EADDRINUSE") {
+    console.log(`\nAetherDeckAi Desktop Companion is already running on ${DASHBOARD_URL}`);
+    maybeOpenDashboard();
+    process.exit(0);
+  }
+  console.error("Failed to start server:", err?.message || err);
+  process.exit(1);
+});
+
 server.listen(PORT, HOST, () => {
   console.log(`\n================================================`);
   console.log(`  AetherDeckAi Desktop Companion v${VERSION}`);
   console.log(`================================================`);
-  console.log(`  Dashboard UI  : http://127.0.0.1:${PORT}`);
+  console.log(`  Dashboard UI  : ${DASHBOARD_URL}`);
   getLanUrls().forEach((u) => {
     if (!u.includes("127.0.0.1")) console.log(`  Mobile Wi-Fi  : ${u}`);
   });
   console.log(`  Pairing Token : ${config.pairingToken}`);
   console.log(`  Config File   : ${CONFIG_PATH}`);
   console.log(`  Workspaces    : ${config.workspaceRoots.join(", ")}`);
-  console.log(`================================================\n`);
+  console.log(`================================================`);
+  console.log(`  Keep this window open while using with mobile/extension.`);
+  console.log(`  Press Ctrl+C to stop.\n`);
+  maybeOpenDashboard();
 });
