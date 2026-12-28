@@ -68,22 +68,52 @@ import com.example.ui.theme.SkyCyan
 import com.example.ui.theme.TerminalEmerald
 import com.example.ui.viewmodel.TestStatus
 
-@OptIn(ExperimentalLayoutApi::class)
+import androidx.compose.material.icons.outlined.ChevronRight
+import com.example.data.local.SkillEntity
+
 @Composable
 fun McpScreen(
     servers: List<McpServerEntity>,
+    skills: List<SkillEntity> = emptyList(),
     testStatuses: Map<String, TestStatus>,
     hasToken: (String) -> Boolean,
     getToken: (String) -> String,
     onToggleEnabled: (McpServerEntity) -> Unit,
     onDiscoverTools: (McpServerEntity) -> Unit,
     onSaveServer: (String?, String, String, String, String, String?) -> Unit,
+    onSaveTokenAndConnect: (McpServerEntity, String) -> Unit = { _, _ -> },
+    onCallTool: suspend (McpServerEntity, String, String) -> Result<String> = { _, _, _ -> Result.failure(IllegalStateException("Not wired")) },
     onDeleteServer: (String) -> Unit,
     onOpenUrl: (String) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
+    var selectedServerId by remember { mutableStateOf<String?>(null) }
     var editingServer by remember { mutableStateOf<McpServerEntity?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
+
+    val selectedServer = remember(servers, selectedServerId) {
+        selectedServerId?.let { id -> servers.firstOrNull { it.id == id } }
+    }
+    if (selectedServer != null) {
+        McpDetailScreen(
+            server = selectedServer,
+            skills = skills,
+            status = testStatuses[selectedServer.id] ?: TestStatus.Idle,
+            hasToken = hasToken(selectedServer.id),
+            initialToken = getToken(selectedServer.id),
+            onBack = { selectedServerId = null },
+            onToggleEnabled = { onToggleEnabled(selectedServer) },
+            onDiscoverTools = { onDiscoverTools(selectedServer) },
+            onSaveTokenAndConnect = { tok -> onSaveTokenAndConnect(selectedServer, tok) },
+            onSaveEndpoint = { name, preset, url, desc, tok ->
+                onSaveServer(selectedServer.id, name, preset, url, desc, tok)
+            },
+            onCallTool = onCallTool,
+            onDelete = { onDeleteServer(selectedServer.id) },
+            onOpenUrl = onOpenUrl
+        )
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -141,22 +171,14 @@ fun McpScreen(
         Spacer(Modifier.height(12.dp))
         LazyColumn(
             contentPadding = PaddingValues(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             items(servers, key = { it.id }) { server ->
                 McpServerCard(
                     server = server,
                     status = testStatuses[server.id] ?: TestStatus.Idle,
-                    hasToken = hasToken(server.id),
-                    onToggleEnabled = { onToggleEnabled(server) },
-                    onDiscoverTools = { onDiscoverTools(server) },
-                    onEdit = {
-                        editingServer = server
-                        showAddDialog = true
-                    },
-                    onDelete = { onDeleteServer(server.id) },
-                    onOpenUrl = onOpenUrl
+                    onClick = { selectedServerId = server.id }
                 )
             }
         }
@@ -176,27 +198,16 @@ fun McpScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun McpServerCard(
     server: McpServerEntity,
     status: TestStatus,
-    hasToken: Boolean,
-    onToggleEnabled: () -> Unit,
-    onDiscoverTools: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-    onOpenUrl: (String) -> Unit = {}
+    onClick: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    val tools = remember(server.discoveredToolsJson) {
-        McpClient.decodeToolsJson(server.discoveredToolsJson)
-    }
-    val fallbackUrl = remember(server.presetType, server.endpointUrl) {
-        McpClient.fallbackConnectUrl(server.presetType, server.endpointUrl)
-    }
-    val authUrlToOpen = (status as? TestStatus.AuthRequired)?.authUrl ?: fallbackUrl
     val isAuthRequired = status is TestStatus.AuthRequired || server.status == "auth_required"
+    val isConnected = status is TestStatus.Success || server.status == "connected"
+    val isError = status is TestStatus.Error || server.status == "error"
 
     val icon = when (server.presetType) {
         "github" -> Icons.Outlined.Code
@@ -205,224 +216,86 @@ internal fun McpServerCard(
         else -> Icons.Outlined.Hub
     }
     val dotColor = when {
-        status is TestStatus.Success || server.status == "connected" -> TerminalEmerald
+        isConnected -> TerminalEmerald
         isAuthRequired -> SkyCyan
-        status is TestStatus.Error || server.status == "error" -> RoseError
+        isError -> RoseError
         else -> AmberWarning
     }
     val pillText = when {
         status is TestStatus.Testing -> strings.testing
-        status is TestStatus.Success -> status.message
+        isConnected -> strings.connected
         isAuthRequired -> strings.mcpAuthRequired
-        status is TestStatus.Error -> strings.error
-        server.status == "connected" -> strings.connected
+        isError -> strings.error
         else -> strings.disconnected
     }
 
     Card(
-        shape = RoundedCornerShape(18.dp),
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
             1.dp,
-            if (server.isEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-            else MaterialTheme.colorScheme.outline
+            if (isConnected) TerminalEmerald.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
         ),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("mcp_card_${server.id}")
     ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Icon(
-                                    icon,
-                                    contentDescription = server.name,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(10.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    server.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    server.endpointUrl,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Switch(
-                                checked = server.isEnabled,
-                                onCheckedChange = { onToggleEnabled() },
-                                modifier = Modifier.testTag("mcp_toggle_${server.id}")
-                            )
-                        }
-
-                        if (server.description.isNotBlank()) {
-                            Text(
-                                server.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        FlowRow(
-                            verticalArrangement = Arrangement.Center,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            StatusPill(text = pillText, dotColor = dotColor)
-                            when {
-                                hasToken -> StatusPill(text = "TOKEN", dotColor = TerminalEmerald)
-                                isAuthRequired -> StatusPill(text = strings.mcpWebAuthBadge, dotColor = SkyCyan)
-                                else -> StatusPill(text = strings.mcpNoKeyBadge, dotColor = TerminalEmerald)
-                            }
-                        }
-
-                        if (status is TestStatus.AuthRequired) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = SkyCyan.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.4f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "${strings.mcpAutoOpenAuthHint} (${status.message})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Button(
-                                            onClick = { onOpenUrl(status.authUrl) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.testTag("mcp_open_auth_${server.id}")
-                                        ) {
-                                            Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(strings.mcpOpenConnectPage)
-                                        }
-                                        OutlinedButton(
-                                            onClick = onEdit,
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.testTag("mcp_paste_token_${server.id}")
-                                        ) {
-                                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(strings.mcpTokenLabel)
-                                        }
-                                    }
-                                }
-                            }
-                        } else if (status is TestStatus.Error) {
-                            Text(
-                                status.message,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = RoseError
-                            )
-                        }
-
-                        if (tools.isNotEmpty()) {
-                            Text(
-                                "${strings.discoveredTools} (${tools.size})",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                tools.take(10).forEach { tool ->
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                                    ) {
-                                        Text(
-                                            tool.name,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            Text(
-                                strings.noToolsDiscovered,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedButton(
-                                onClick = onDiscoverTools,
-                                enabled = status !is TestStatus.Testing,
-                                modifier = Modifier.testTag("mcp_sync_button_${server.id}")
-                            ) {
-                                if (status is TestStatus.Testing) {
-                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                } else {
-                                    Icon(Icons.Outlined.Refresh, null, Modifier.size(16.dp))
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    if (tools.isEmpty() && server.status != "connected") strings.mcpConnectButton
-                                    else strings.syncTools
-                                )
-                            }
-                            Row {
-                                if (!authUrlToOpen.isNullOrBlank()) {
-                                    IconButton(
-                                        onClick = { onOpenUrl(authUrlToOpen) },
-                                        modifier = Modifier.testTag("mcp_browser_${server.id}")
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.OpenInBrowser,
-                                            contentDescription = strings.mcpOpenConnectPage,
-                                            tint = SkyCyan
-                                        )
-                                    }
-                                }
-                                IconButton(onClick = onEdit) {
-                                    Icon(Icons.Outlined.Edit, contentDescription = strings.edit)
-                                }
-                                if (server.presetType == "custom" || (!server.id.startsWith("mcp_github") && !server.id.startsWith("mcp_supabase") && !server.id.startsWith("mcp_vercel"))) {
-                                    IconButton(onClick = onDelete) {
-                                        Icon(
-                                            Icons.Outlined.DeleteOutline,
-                                            contentDescription = strings.delete,
-                                            tint = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                modifier = Modifier.size(44.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = server.name,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = server.name,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    StatusPill(text = pillText, dotColor = dotColor)
+                }
+                if (server.description.isNotBlank()) {
+                    Text(
+                        text = server.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = server.name,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 

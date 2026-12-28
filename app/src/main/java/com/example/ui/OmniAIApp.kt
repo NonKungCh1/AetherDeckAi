@@ -451,7 +451,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                 }
                             },
                             actions = {
-                                if (currentTab != OmniDestination.SETTINGS) {
+                                if (currentTab != OmniDestination.SETTINGS && currentTab != OmniDestination.TOOLS) {
                                     IconButton(
                                         onClick = { setTab(OmniDestination.SETTINGS) },
                                         modifier = Modifier.testTag("top_settings_button")
@@ -596,7 +596,10 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                                 failedPrefix = strings.skillImportFailed,
                                                 onComplete = { ok -> if (ok) onDone() }
                                             )
-                                        }
+                                        },
+                                        onSaveMcpTokenAndConnect = viewModel::saveMcpTokenAndConnect,
+                                        onCallMcpTool = viewModel::callMcpTool,
+                                        onCreateSmartMcp = viewModel::createMcpFromSmartRequest
                                     )
 
                                     OmniDestination.LINUX -> LinuxWorkspaceScreen(

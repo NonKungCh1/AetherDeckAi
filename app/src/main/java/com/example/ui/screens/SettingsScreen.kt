@@ -37,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -171,8 +172,7 @@ fun SettingsScreen(
     }
 
     var isSigningIn by remember { mutableStateOf(false) }
-    var editingProvider by remember { mutableStateOf<ProviderConfigEntity?>(null) }
-    var showProviderDialog by remember { mutableStateOf(false) }
+    var showApiKeysScreen by remember { mutableStateOf(false) }
 
     val lastSyncLabel = remember(prefs.lastSyncAt, strings) {
         if (prefs.lastSyncAt == 0L) strings.neverSynced
@@ -181,6 +181,22 @@ fun SettingsScreen(
 
     val readyProvidersCount = remember(providers) {
         providers.count { it.providerType == "ollama" || hasKey(it) }
+    }
+
+    if (showApiKeysScreen) {
+        ApiKeysScreen(
+            providers = providers,
+            providerTestStatuses = providerTestStatuses,
+            hasKey = hasKey,
+            getKey = getKey,
+            onSaveProvider = onSaveProvider,
+            onDeleteProvider = onDeleteProvider,
+            onTestProvider = onTestProvider,
+            onFetchOllamaModels = onFetchOllamaModels,
+            onFetchModelsForDialog = onFetchModelsForDialog,
+            onBack = { showApiKeysScreen = false }
+        )
+        return
     }
 
     Box(
@@ -591,209 +607,58 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. AI Providers & API Keys Header Banner
-            item(key = "providers_header") {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = SkyCyan.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.25f)),
-                    modifier = Modifier.fillMaxWidth()
+            // 3. Dedicated Button to Open API Keys & AI Providers Page (keeps Settings clean & snappy)
+            item(key = "open_api_keys_page") {
+                Card(
+                    onClick = { showApiKeysScreen = true },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_api_keys_button")
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(11.dp),
-                                color = SkyCyan.copy(alpha = 0.16f),
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Key,
-                                    contentDescription = strings.sectionProviders,
-                                    tint = SkyCyan,
-                                    modifier = Modifier.padding(8.dp)
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = strings.sectionProviders,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${strings.keyReadyLabel}: $readyProvidersCount / ${providers.size}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SkyCyan,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            onClick = {
-                                editingProvider = null
-                                showProviderDialog = true
-                            },
+                        Surface(
                             shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier.testTag("add_provider_button")
+                            color = SkyCyan.copy(alpha = 0.14f),
+                            modifier = Modifier.size(42.dp)
                         ) {
-                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.add)
-                        }
-                    }
-                }
-            }
-
-            // Provider Cards
-            items(providers, key = { it.id }) { provider ->
-                val keyReady = hasKey(provider)
-                val status = providerTestStatuses[provider.id] ?: TestStatus.Idle
-                val isOllama = provider.providerType == "ollama"
-
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isOllama || keyReady) MaterialTheme.colorScheme.outline.copy(alpha = 0.9f)
-                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("provider_card_${provider.id}")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isOllama) TerminalEmerald.copy(alpha = 0.14f)
-                                else if (keyReady) SkyCyan.copy(alpha = 0.14f)
-                                else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isOllama) Icons.Outlined.Computer else Icons.Outlined.Key,
-                                    contentDescription = provider.name,
-                                    tint = if (isOllama) TerminalEmerald
-                                    else if (keyReady) SkyCyan
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(9.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = provider.name,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = provider.defaultModel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SkyCyan,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = provider.baseUrl,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            StatusPill(
-                                text = when {
-                                    isOllama -> strings.providerReadyOffline
-                                    keyReady -> strings.providerKeySaved
-                                    else -> strings.providerKeyMissing
-                                },
-                                dotColor = when {
-                                    isOllama || keyReady -> TerminalEmerald
-                                    else -> AmberWarning
-                                }
+                            Icon(
+                                imageVector = Icons.Outlined.Key,
+                                contentDescription = strings.sectionProviders,
+                                tint = SkyCyan,
+                                modifier = Modifier.padding(9.dp)
                             )
                         }
-
-                        if (status is TestStatus.Success) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
-                                text = "✓ ${status.message}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TerminalEmerald
+                                text = strings.sectionProviders,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        } else if (status is TestStatus.Error) {
                             Text(
-                                text = "✗ ${status.message}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = RoseError
+                                text = "${strings.keyReadyLabel}: $readyProvidersCount / ${providers.size}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SkyCyan,
+                                maxLines = 1
                             )
                         }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    if (isOllama) onFetchOllamaModels(provider)
-                                    else onTestProvider(provider)
-                                },
-                                enabled = status !is TestStatus.Testing,
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                if (status is TestStatus.Testing) {
-                                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                                } else {
-                                    Icon(Icons.Outlined.Refresh, null, Modifier.size(14.dp))
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (isOllama) strings.fetchOllamaModels else strings.testConnection,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1
-                                )
-                            }
-                            Row {
-                                IconButton(
-                                    onClick = {
-                                        editingProvider = provider
-                                        showProviderDialog = true
-                                    },
-                                    modifier = Modifier.testTag("edit_provider_${provider.id}")
-                                ) {
-                                    Icon(Icons.Outlined.Edit, contentDescription = strings.edit)
-                                }
-                                if (provider.id.startsWith("custom_")) {
-                                    IconButton(onClick = { onDeleteProvider(provider.id) }) {
-                                        Icon(
-                                            Icons.Outlined.DeleteOutline,
-                                            contentDescription = strings.delete,
-                                            tint = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Outlined.ChevronRight,
+                            contentDescription = strings.sectionProviders,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -876,18 +741,6 @@ fun SettingsScreen(
         }
     }
 
-    if (showProviderDialog) {
-        ProviderEditorDialog(
-            initial = editingProvider,
-            initialKey = editingProvider?.let { getKey(it.id) }.orEmpty(),
-            onFetchModels = onFetchModelsForDialog,
-            onDismiss = { showProviderDialog = false },
-            onSave = { name, type, url, model, modelsCsv, requiresKey, key ->
-                onSaveProvider(editingProvider?.id, name, type, url, model, modelsCsv, requiresKey, key)
-                showProviderDialog = false
-            }
-        )
-    }
 }
 
 @Composable
@@ -952,7 +805,7 @@ private fun SettingsSegmentOption(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ProviderEditorDialog(
+internal fun ProviderEditorDialog(
     initial: ProviderConfigEntity?,
     initialKey: String,
     onFetchModels: suspend (String, String, String) -> Result<List<String>>,

@@ -508,9 +508,28 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                         "⚠️ Empty response from ${provider.name}."
                     else -> result.fullText
                 }
+
+                // Execute real MCP tool calls if the AI emitted an ```mcp_call block (max 2 sequential calls)
+                val contentAfterMcp = runMcpToolLoopIfRequested(
+                    provider = provider,
+                    modelId = effectiveModel,
+                    apiKey = apiKey,
+                    baseHistory = history,
+                    systemPrompt = systemPrompt,
+                    initialReply = finalContent,
+                    onProgress = { partial ->
+                        viewModelScope.launch {
+                            writeMutex.withLock {
+                                lastWrittenLength = Int.MAX_VALUE
+                                container.database.messageDao().updateContent(assistantMsgId, partial)
+                            }
+                        }
+                    }
+                )
+
                 writeMutex.withLock {
                     lastWrittenLength = Int.MAX_VALUE
-                    container.database.messageDao().updateContent(assistantMsgId, finalContent)
+                    container.database.messageDao().updateContent(assistantMsgId, contentAfterMcp)
                 }
                 container.database.conversationDao().upsert(
                     ConversationEntity(
@@ -519,18 +538,18 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                         providerId = provider.id,
                         modelId = effectiveModel,
                         isPinned = existingConv?.isPinned ?: false,
-                        lastPreview = finalContent.take(140).replace("\n", " "),
+                        lastPreview = contentAfterMcp.take(140).replace("\n", " "),
                         messageCount = history.size + 1,
                         syncPending = true,
                         createdAt = existingConv?.createdAt ?: now,
                         updatedAt = System.currentTimeMillis()
                     )
                 )
-                val savedWebFiles = maybeSaveGeneratedWebFiles(finalContent)
+                val savedWebFiles = maybeSaveGeneratedWebFiles(contentAfterMcp)
                 val finalWithNote = if (savedWebFiles.isNotEmpty()) {
-                    "$finalContent\n\n---\n💾 บันทึกไฟล์ลง Workspace อัตโนมัติแล้ว: ${savedWebFiles.joinToString(", ") { "`$it`" }}"
+                    "$contentAfterMcp\n\n---\n💾 บันทึกไฟล์ลง Workspace อัตโนมัติแล้ว: ${savedWebFiles.joinToString(", ") { "`$it`" }}"
                 } else {
-                    finalContent
+                    contentAfterMcp
                 }
                 if (savedWebFiles.isNotEmpty()) {
                     writeMutex.withLock {
@@ -889,28 +908,152 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         return saved
     }
 
+    private suspend fun runMcpToolLoopIfRequested(
+        provider: ProviderConfigEntity,
+        modelId: String,
+        apiKey: String?,
+        baseHistory: List<MessageEntity>,
+        systemPrompt: String,
+        initialReply: String,
+        onProgress: (String) -> Unit
+    ): String {
+        val callBlockRegex = Regex("```mcp_call\\s*\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+        var currentReply = initialReply
+        val logBuilder = StringBuilder()
+        var workingHistory = baseHistory
+
+        repeat(2) { step ->
+            val match = callBlockRegex.find(currentReply) ?: return@runMcpToolLoopIfRequested if (logBuilder.isEmpty()) currentReply else "$logBuilder\n\n$currentReply"
+            val jsonRaw = match.groupValues[1].trim()
+            val parsed = runCatching { org.json.JSONObject(jsonRaw) }.getOrNull()
+                ?: return@runMcpToolLoopIfRequested if (logBuilder.isEmpty()) currentReply else "$logBuilder\n\n$currentReply"
+
+            val requestedServer = parsed.optString("server").trim().lowercase()
+            val toolName = parsed.optString("tool").trim()
+            val argsJson = parsed.optJSONObject("arguments")?.toString() ?: "{}"
+            if (toolName.isBlank()) {
+                return@runMcpToolLoopIfRequested if (logBuilder.isEmpty()) currentReply else "$logBuilder\n\n$currentReply"
+            }
+
+            val server = mcpServers.value.firstOrNull { s ->
+                s.status == "connected" && (
+                    McpClient.commandSlug(s.name, s.presetType) == requestedServer ||
+                        s.name.equals(requestedServer, ignoreCase = true) ||
+                        s.presetType.equals(requestedServer, ignoreCase = true) ||
+                        s.id.equals(requestedServer, ignoreCase = true)
+                    )
+            } ?: mcpServers.value.firstOrNull { s ->
+                s.status == "connected" && McpClient.decodeToolsJson(s.discoveredToolsJson).any { it.name == toolName }
+            }
+
+            if (server == null) {
+                logBuilder.appendLine("> ⚠️ MCP tool `$toolName` ($requestedServer) is not connected.")
+                return "$logBuilder\n\n$currentReply"
+            }
+
+            val runningNote = buildString {
+                if (logBuilder.isNotEmpty()) appendLine(logBuilder)
+                appendLine("> 🔌 Running MCP tool **${server.name} → `$toolName`**...")
+            }
+            onProgress(runningNote)
+
+            val toolRes = callMcpTool(server, toolName, argsJson)
+            val toolText = toolRes.fold(
+                onSuccess = { it.take(6000) },
+                onFailure = { "Error: ${it.localizedMessage ?: "tool call failed"}" }
+            )
+            val statusIcon = if (toolRes.isSuccess) "✅" else "⚠️"
+            logBuilder.appendLine("> $statusIcon **${server.name} → `$toolName`** executed")
+            onProgress("$logBuilder\n\n⏳ กำลังวิเคราะห์ผลลัพธ์จาก MCP...")
+
+            workingHistory = workingHistory + listOf(
+                MessageEntity(
+                    id = "mcp_ai_$step",
+                    conversationId = baseHistory.firstOrNull()?.conversationId.orEmpty(),
+                    role = "assistant",
+                    content = currentReply
+                ),
+                MessageEntity(
+                    id = "mcp_res_$step",
+                    conversationId = baseHistory.firstOrNull()?.conversationId.orEmpty(),
+                    role = "user",
+                    content = "MCP tool result from ${server.name} / $toolName:\n```\n$toolText\n```\nNow answer the user's original question directly using this real data. Do not emit another mcp_call block unless strictly necessary."
+                )
+            )
+
+            val followUp = container.aiClient.streamChat(
+                provider = provider,
+                modelId = modelId,
+                apiKey = apiKey,
+                history = workingHistory,
+                systemPrompt = systemPrompt,
+                onDelta = {}
+            )
+            if (followUp.fullText.isBlank()) {
+                return "$logBuilder\n\n```\n${toolText.take(2000)}\n```"
+            }
+            currentReply = followUp.fullText
+        }
+
+        val cleaned = currentReply.replace(callBlockRegex, "").trim()
+        return if (logBuilder.isEmpty()) cleaned else "$logBuilder\n\n$cleaned"
+    }
+
     private fun buildSystemPrompt(
         folderEntries: List<FolderFileEntry> = emptyList(),
         folderName: String = "",
         userPrompt: String = ""
     ): String {
-        val activeSkills = skills.value.filter { it.isInstalled && it.isEnabled }
-        val activeMcps = mcpServers.value.filter { it.isEnabled }
+        val slashTokens = Regex("(?:^|\\s)/([a-zA-Z0-9ก-๙_-]+)")
+            .findAll(userPrompt)
+            .map { it.groupValues[1].lowercase() }
+            .toSet()
+
+        val activeSkills = skills.value.filter { s ->
+            val slug = McpClient.skillCommandSlug(s.name).lowercase()
+            (s.isInstalled && s.isEnabled) || (s.isInstalled && slug in slashTokens)
+        }
+        val mentionedSkills = skills.value.filter { s ->
+            val slug = McpClient.skillCommandSlug(s.name).lowercase()
+            s.isInstalled && slug in slashTokens
+        }
+        val activeMcps = mcpServers.value.filter { m ->
+            val slug = McpClient.commandSlug(m.name, m.presetType).lowercase()
+            m.isEnabled || slug in slashTokens
+        }
         val workspaceContext = container.linuxEngine.buildWorkspaceContextPrompt(userPrompt)
         return buildString {
             appendLine("You are AetherDeckAi, a multi-provider AI assistant created by NonKungCh.")
             if (activeSkills.isNotEmpty()) {
                 appendLine("\n### Active Skills")
                 activeSkills.forEach { s ->
-                    appendLine("- **${s.name}**: ${s.systemInstructions}")
+                    val tag = if (s in mentionedSkills) " (invoked via /${McpClient.skillCommandSlug(s.name)})" else ""
+                    appendLine("- **${s.name}**$tag: ${s.systemInstructions}")
                 }
             }
             if (activeMcps.isNotEmpty()) {
-                appendLine("\n### Connected MCP Context")
+                appendLine("\n### Connected MCP Servers & Tools")
+                val callableServers = mutableListOf<Pair<McpServerEntity, List<com.example.data.remote.McpTool>>>()
                 activeMcps.forEach { m ->
+                    val slug = McpClient.commandSlug(m.name, m.presetType)
                     val tools = McpClient.decodeToolsJson(m.discoveredToolsJson)
-                    val toolList = if (tools.isNotEmpty()) tools.take(8).joinToString { it.name } else "endpoint ready"
-                    appendLine("- ${m.name} (${m.presetType}): $toolList")
+                    val toolList = if (tools.isNotEmpty()) {
+                        tools.take(16).joinToString(", ") { it.name }
+                    } else {
+                        "endpoint configured (${m.status})"
+                    }
+                    appendLine("- ${m.name} (`/$slug`, status=${m.status}): $toolList")
+                    if (m.status == "connected" && tools.isNotEmpty()) {
+                        callableServers.add(m to tools)
+                    }
+                }
+                if (callableServers.isNotEmpty()) {
+                    appendLine()
+                    appendLine("To ACTUALLY call a connected MCP tool and receive live data, respond with a single fenced block in this exact format:")
+                    appendLine("```mcp_call")
+                    appendLine("{\"server\":\"<slug>\",\"tool\":\"<tool_name>\",\"arguments\":{}}")
+                    appendLine("```")
+                    appendLine("Wait for the tool result before giving your final answer.")
                 }
             }
             if (folderEntries.isNotEmpty()) {
@@ -1116,11 +1259,73 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun createMcpFromSmartRequest(
+        name: String,
+        presetType: String,
+        endpointUrl: String,
+        description: String,
+        authToken: String?,
+        onCreated: (String) -> Unit
+    ) {
+        val cleanId = "mcp_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+        val now = System.currentTimeMillis()
+        val server = McpServerEntity(
+            id = cleanId,
+            name = name.trim().ifBlank { "Custom MCP" },
+            presetType = presetType.ifBlank { "custom" },
+            endpointUrl = endpointUrl.trim(),
+            description = description.trim(),
+            isEnabled = true,
+            status = "disconnected",
+            discoveredToolsJson = "[]",
+            lastTestedAt = 0L,
+            createdAt = now,
+            updatedAt = now
+        )
+        viewModelScope.launch {
+            container.database.mcpDao().upsert(server)
+            val cleanToken = authToken?.trim().orEmpty()
+            if (cleanToken.isNotEmpty()) {
+                container.keyVault.setSecret(SecureKeyVault.mcpSlot(cleanId), cleanToken)
+                discoverMcpTools(server)
+            }
+            scheduleAutoSync()
+            onCreated(cleanId)
+        }
+    }
+
     fun getMcpToken(serverId: String): String =
         container.keyVault.getSecret(SecureKeyVault.mcpSlot(serverId)).orEmpty()
 
     fun hasMcpToken(serverId: String): Boolean =
         container.keyVault.hasSecret(SecureKeyVault.mcpSlot(serverId))
+
+    fun saveMcpTokenAndConnect(server: McpServerEntity, token: String) {
+        viewModelScope.launch {
+            val slot = SecureKeyVault.mcpSlot(server.id)
+            val clean = token.trim()
+            if (clean.isEmpty()) {
+                container.keyVault.removeSecret(slot)
+            } else {
+                container.keyVault.setSecret(slot, clean)
+            }
+            discoverMcpTools(server)
+        }
+    }
+
+    suspend fun callMcpTool(
+        server: McpServerEntity,
+        toolName: String,
+        argumentsJson: String
+    ): Result<String> {
+        val token = container.keyVault.getSecret(SecureKeyVault.mcpSlot(server.id))
+        return container.mcpClient.callTool(
+            endpointUrl = server.endpointUrl,
+            authToken = token,
+            toolName = toolName,
+            argumentsJson = argumentsJson
+        )
+    }
 
     fun toggleMcpEnabled(server: McpServerEntity) {
         viewModelScope.launch {

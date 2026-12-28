@@ -81,9 +81,13 @@ fun ExtensionsScreen(
     onOpenMcpUrl: (String) -> Unit = {},
     isImportingSkill: Boolean = false,
     onImportSkillUri: (Uri, () -> Unit) -> Unit = { _, _ -> },
-    onImportSkillGithubUrl: (String, () -> Unit) -> Unit = { _, _ -> }
+    onImportSkillGithubUrl: (String, () -> Unit) -> Unit = { _, _ -> },
+    onSaveMcpTokenAndConnect: (McpServerEntity, String) -> Unit = { _, _ -> },
+    onCallMcpTool: suspend (McpServerEntity, String, String) -> Result<String> = { _, _, _ -> Result.failure(IllegalStateException("Not wired")) },
+    onCreateSmartMcp: (String, String, String, String, String?, (String) -> Unit) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     val strings = LocalAppStrings.current
+    val isThai = com.example.i18n.LocalAppLanguage.current == com.example.i18n.AppLanguage.TH
     // 0 = All (MCP & Skills separated into clear sections), 1 = MCP only, 2 = Skills only
     var selectedSection by remember { mutableIntStateOf(initialSection) }
     LaunchedEffect(initialSection) {
@@ -91,13 +95,44 @@ fun ExtensionsScreen(
     }
 
     var selectedSkillCategory by remember { mutableStateOf("ALL") }
+    var selectedMcpId by remember { mutableStateOf<String?>(null) }
+    var selectedMcpInitialTab by remember { mutableIntStateOf(0) }
 
     var editingServer by remember { mutableStateOf<McpServerEntity?>(null) }
     var showMcpDialog by remember { mutableStateOf(false) }
+    var showSmartMcpCreator by remember { mutableStateOf(false) }
 
     var editingSkill by remember { mutableStateOf<SkillEntity?>(null) }
     var showSkillEditor by remember { mutableStateOf(false) }
     var showSkillImport by remember { mutableStateOf(false) }
+
+    val selectedMcp = remember(servers, selectedMcpId) {
+        selectedMcpId?.let { id -> servers.firstOrNull { it.id == id } }
+    }
+    if (selectedMcp != null) {
+        McpDetailScreen(
+            server = selectedMcp,
+            skills = skills,
+            status = mcpTestStatuses[selectedMcp.id] ?: TestStatus.Idle,
+            hasToken = hasMcpToken(selectedMcp.id),
+            initialToken = getMcpToken(selectedMcp.id),
+            onBack = {
+                selectedMcpId = null
+                selectedMcpInitialTab = 0
+            },
+            onToggleEnabled = { onToggleMcpEnabled(selectedMcp) },
+            onDiscoverTools = { onDiscoverMcpTools(selectedMcp) },
+            onSaveTokenAndConnect = { token -> onSaveMcpTokenAndConnect(selectedMcp, token) },
+            onSaveEndpoint = { name, preset, url, desc, token ->
+                onSaveMcpServer(selectedMcp.id, name, preset, url, desc, token)
+            },
+            onCallTool = onCallMcpTool,
+            onDelete = { onDeleteMcpServer(selectedMcp.id) },
+            onOpenUrl = onOpenMcpUrl,
+            initialTab = selectedMcpInitialTab
+        )
+        return
+    }
 
     val activeMcpCount = remember(servers) { servers.count { it.isEnabled } }
     val activeSkillsCount = remember(skills) { skills.count { it.isInstalled && it.isEnabled } }
@@ -254,16 +289,68 @@ fun ExtensionsScreen(
                             McpServerCard(
                                 server = server,
                                 status = mcpTestStatuses[server.id] ?: TestStatus.Idle,
-                                hasToken = hasMcpToken(server.id),
-                                onToggleEnabled = { onToggleMcpEnabled(server) },
-                                onDiscoverTools = { onDiscoverMcpTools(server) },
-                                onEdit = {
-                                    editingServer = server
-                                    showMcpDialog = true
-                                },
-                                onDelete = { onDeleteMcpServer(server.id) },
-                                onOpenUrl = onOpenMcpUrl
+                                onClick = {
+                                    selectedMcpInitialTab = 0
+                                    selectedMcpId = server.id
+                                }
                             )
+                        }
+                    }
+
+                    // Smart Custom MCP Creator entry card ("Tell us which MCP you want")
+                    item(key = "smart_mcp_creator_card") {
+                        Surface(
+                            onClick = { showSmartMcpCreator = true },
+                            shape = RoundedCornerShape(16.dp),
+                            color = TerminalEmerald.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, TerminalEmerald.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("open_smart_mcp_creator")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = TerminalEmerald.copy(alpha = 0.16f),
+                                    modifier = Modifier.size(42.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = TerminalEmerald,
+                                        modifier = Modifier.padding(9.dp)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = if (isThai) "ไม่พบ MCP ที่ต้องการ? สร้างให้เลย" else "Missing an MCP? Create it",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (isThai) "บอกชื่อบริการ เช่น Notion, Stripe, Figma แล้วใส่ API Key หรือเข้าสู่ระบบ"
+                                        else "Enter a service like Notion, Stripe, or a URL to connect with API key or login.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.Add,
+                                    contentDescription = null,
+                                    tint = TerminalEmerald
+                                )
+                            }
                         }
                     }
                 }
@@ -376,6 +463,20 @@ fun ExtensionsScreen(
             onSave = { name, preset, url, desc, token ->
                 onSaveMcpServer(editingServer?.id, name, preset, url, desc, token)
                 showMcpDialog = false
+            },
+            onOpenUrl = onOpenMcpUrl
+        )
+    }
+
+    if (showSmartMcpCreator) {
+        SmartMcpCreatorDialog(
+            onDismiss = { showSmartMcpCreator = false },
+            onCreate = { name, preset, url, desc, token ->
+                showSmartMcpCreator = false
+                onCreateSmartMcp(name, preset, url, desc, token) { newId ->
+                    selectedMcpInitialTab = if (token.isNullOrBlank()) 1 else 0
+                    selectedMcpId = newId
+                }
             },
             onOpenUrl = onOpenMcpUrl
         )

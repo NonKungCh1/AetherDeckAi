@@ -201,17 +201,6 @@ fun LinuxWorkspaceScreen(
                         onClick = { selectedTab = 3 }
                     )
                 }
-
-                IconButton(
-                    onClick = { showRemoteDialog = true },
-                    modifier = Modifier.testTag("linux_config_button")
-                ) {
-                    Icon(
-                        Icons.Outlined.Settings,
-                        contentDescription = strings.configureRemote,
-                        tint = if (isRemote) TerminalEmerald else Color(0xFF9FB0C3)
-                    )
-                }
             }
 
             when (selectedTab) {

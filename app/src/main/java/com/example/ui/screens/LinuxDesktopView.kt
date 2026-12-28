@@ -485,9 +485,6 @@ fun LinuxDesktopEnvironment(
             DesktopIconTile(Icons.Outlined.Web, strings.desktopAppPreview, TerminalEmerald) {
                 openApp(DesktopAppWindow.PREVIEW)
             }
-            DesktopIconTile(Icons.Outlined.Settings, strings.configureRemote, Color(0xFF9FB0C3)) {
-                onConfigureRemote()
-            }
         }
 
         // Top-right Mode Badge + AI Control Button

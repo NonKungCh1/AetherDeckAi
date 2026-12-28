@@ -116,6 +116,7 @@ import com.example.data.local.ModelGroupMember
 import com.example.data.local.OmniPrefs
 import com.example.data.local.ProviderConfigEntity
 import com.example.data.local.SkillEntity
+import com.example.data.remote.McpClient
 import com.example.i18n.LocalAppStrings
 import com.example.ui.components.MarkdownMessageBody
 import com.example.ui.components.OmniLogoAvatar
@@ -570,6 +571,133 @@ fun ChatScreen(
                                     onOpenLinux()
                                 }
                             )
+                        }
+                    }
+                }
+
+                // Slash (/) Skill & MCP Command Picker directly above composer
+                val slashRegex = remember { Regex("(^|\\s)/([^\\s]*)$") }
+                val slashMatch = remember(draftText) { slashRegex.find(draftText) }
+                val slashQuery = slashMatch?.groupValues?.getOrNull(2)?.lowercase()
+                data class SlashCommandItem(
+                    val slug: String,
+                    val title: String,
+                    val subtitle: String,
+                    val isMcp: Boolean
+                )
+                val slashItems = remember(slashQuery, skills, mcpServers) {
+                    if (slashQuery == null) emptyList()
+                    else {
+                        val skillEntries = skills
+                            .filter { it.isInstalled }
+                            .map { s ->
+                                SlashCommandItem(
+                                    slug = McpClient.skillCommandSlug(s.name),
+                                    title = s.name,
+                                    subtitle = s.description.ifBlank { s.category },
+                                    isMcp = false
+                                )
+                            }
+                        val mcpEntries = mcpServers
+                            .filter { it.isEnabled || it.status == "connected" }
+                            .map { m ->
+                                SlashCommandItem(
+                                    slug = McpClient.commandSlug(m.name, m.presetType),
+                                    title = m.name,
+                                    subtitle = m.description.ifBlank { "MCP Server" },
+                                    isMcp = true
+                                )
+                            }
+                        (skillEntries + mcpEntries).filter { item ->
+                            slashQuery.isEmpty() ||
+                                item.slug.contains(slashQuery, ignoreCase = true) ||
+                                item.title.contains(slashQuery, ignoreCase = true) ||
+                                item.subtitle.contains(slashQuery, ignoreCase = true)
+                        }.take(8)
+                    }
+                }
+
+                if (slashItems.isNotEmpty() && slashMatch != null) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = cardBg,
+                        border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.45f)),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("slash_command_picker")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 240.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Skills & MCP ( / )",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = mutedText,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                            )
+                            slashItems.forEach { item ->
+                                val accent = if (item.isMcp) SkyCyan else TerminalEmerald
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val prefixEnd = slashMatch.range.first + slashMatch.groupValues[1].length
+                                            val updated = draftText.substring(0, prefixEnd) + "/${item.slug} "
+                                            setComposerText(updated)
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                        .testTag("slash_item_${item.slug}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = accent.copy(alpha = 0.14f),
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (item.isMcp) Icons.Outlined.Hub else Icons.Outlined.AutoAwesome,
+                                                contentDescription = item.title,
+                                                tint = accent,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "/${item.slug}",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                color = accent,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                text = item.title,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = primaryText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Text(
+                                            text = item.subtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = mutedText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
