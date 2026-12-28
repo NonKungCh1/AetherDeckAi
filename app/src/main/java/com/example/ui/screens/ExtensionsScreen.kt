@@ -56,6 +56,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.McpServerEntity
 import com.example.data.local.SkillEntity
+import com.example.data.remote.McpCatalog
+import com.example.data.remote.McpCategory
 import com.example.i18n.LocalAppStrings
 import com.example.ui.theme.SkyCyan
 import com.example.ui.theme.TerminalEmerald
@@ -95,6 +97,8 @@ fun ExtensionsScreen(
     }
 
     var selectedSkillCategory by remember { mutableStateOf("ALL") }
+    var catalogQuery by remember { mutableStateOf("") }
+    var selectedMcpCatalogCategory by remember { mutableStateOf<McpCategory?>(null) }
     var selectedMcpId by remember { mutableStateOf<String?>(null) }
     var selectedMcpInitialTab by remember { mutableIntStateOf(0) }
 
@@ -143,6 +147,15 @@ fun ExtensionsScreen(
     val filteredSkills = remember(skills, selectedSkillCategory) {
         if (selectedSkillCategory == "ALL") skills
         else skills.filter { it.category == selectedSkillCategory }
+    }
+    val groupedServers = remember(servers) {
+        val buckets = servers.groupBy {
+            McpCatalog.categoryForServer(it.presetType, it.name, it.endpointUrl)
+        }
+        McpCategory.entries.mapNotNull { cat ->
+            val list = buckets[cat].orEmpty()
+            if (list.isEmpty()) null else cat to list
+        }
     }
 
     Box(
@@ -285,15 +298,24 @@ fun ExtensionsScreen(
                             )
                         }
                     } else {
-                        items(servers, key = { "mcp_${it.id}" }) { server ->
-                            McpServerCard(
-                                server = server,
-                                status = mcpTestStatuses[server.id] ?: TestStatus.Idle,
-                                onClick = {
-                                    selectedMcpInitialTab = 0
-                                    selectedMcpId = server.id
-                                }
-                            )
+                        groupedServers.forEach { (category, list) ->
+                            item(key = "mcp_group_header_${category.id}") {
+                                McpCategoryHeader(
+                                    category = category,
+                                    count = list.size,
+                                    isThai = isThai
+                                )
+                            }
+                            items(list, key = { "mcp_${it.id}" }) { server ->
+                                McpServerCard(
+                                    server = server,
+                                    status = mcpTestStatuses[server.id] ?: TestStatus.Idle,
+                                    onClick = {
+                                        selectedMcpInitialTab = 0
+                                        selectedMcpId = server.id
+                                    }
+                                )
+                            }
                         }
                     }
 
@@ -352,6 +374,112 @@ fun ExtensionsScreen(
                                 )
                             }
                         }
+                    }
+
+                    // Categorized 86-app MCP Catalog
+                    if (selectedSection == 0) {
+                        item(key = "open_catalog_banner") {
+                            Surface(
+                                onClick = { selectedSection = 1 },
+                                shape = RoundedCornerShape(16.dp),
+                                color = SkyCyan.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("open_mcp_catalog_button")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (isThai) "คลังโปรแกรม & MCP (${McpCatalog.items.size} ตัว)"
+                                            else "App & MCP Directory (${McpCatalog.items.size} apps)",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (isThai) "ดูทั้งหมด →" else "Browse all →",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = SkyCyan
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        McpCatalog.browseCategories.forEach { cat ->
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = {
+                                                    selectedMcpCatalogCategory = cat
+                                                    selectedSection = 1
+                                                },
+                                                label = {
+                                                    Text(
+                                                        if (isThai) cat.titleTh else cat.titleEn,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        item(key = "catalog_section_header") {
+                            Column(
+                                modifier = Modifier.padding(top = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                                SectionHeaderCard(
+                                    icon = Icons.Outlined.Hub,
+                                    accent = SkyCyan,
+                                    title = if (isThai) "คลังโปรแกรม & MCP ตามหมวดหมู่" else "Categorized App & MCP Directory",
+                                    subtitle = if (isThai) "${McpCatalog.items.size} โปรแกรม • ${McpCatalog.browseCategories.size} หมวดหมู่"
+                                    else "${McpCatalog.items.size} apps • ${McpCatalog.browseCategories.size} categories"
+                                )
+                                McpCatalogControls(
+                                    query = catalogQuery,
+                                    onQueryChange = { catalogQuery = it },
+                                    selectedCategory = selectedMcpCatalogCategory,
+                                    onSelectCategory = { selectedMcpCatalogCategory = it },
+                                    isThai = isThai
+                                )
+                            }
+                        }
+
+                        addCategorizedCatalogItems(
+                            query = catalogQuery,
+                            selectedCategory = selectedMcpCatalogCategory,
+                            installedServers = servers,
+                            isThai = isThai,
+                            onAddCatalogItem = { item ->
+                                onCreateSmartMcp(
+                                    item.name,
+                                    item.presetType,
+                                    item.endpointUrl,
+                                    if (isThai) item.descriptionTh else item.descriptionEn,
+                                    null
+                                ) { newId ->
+                                    selectedMcpInitialTab = 1
+                                    selectedMcpId = newId
+                                }
+                            },
+                            onOpenServer = { existing ->
+                                selectedMcpInitialTab = 0
+                                selectedMcpId = existing.id
+                            }
+                        )
                     }
                 }
 

@@ -16,7 +16,7 @@ window.AETHERDECK_CONFIG = {
   androidMinSdk: "Android 7.0+ (API 24)",
   apkFileName: "AetherDeckAi-2.1.0-bata.apk",
   // Optional SHA-256 generated from the current local build; live GitHub Releases override this automatically.
-  fallbackApkSha256: "1d1d0e485ad8fdfdec05fb67fa5365a56bec35bea6e5153f673e663c94b5b872",
+  fallbackApkSha256: "de354223bc832feb24725a6acec5a4effb212a718c6773e7dfc3967cb4821dfd",
   // Relative path used only if you host an APK directly inside docs/downloads/
   localApkPath: "./downloads/AetherDeckAi-2.1.0-bata.apk",
   highlights: [

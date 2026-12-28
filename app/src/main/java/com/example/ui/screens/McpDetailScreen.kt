@@ -212,19 +212,30 @@ fun McpDetailScreen(
                             )
                         }
 
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                            modifier = Modifier.size(46.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = server.name,
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(26.dp)
-                                )
+                        val headerCatalogMatch = remember(server.presetType, server.name, server.endpointUrl) {
+                            com.example.data.remote.McpCatalog.findMatch(server.presetType, server.name, server.endpointUrl)
+                        }
+                        if (headerCatalogMatch != null) {
+                            McpCatalogMonogramIcon(
+                                monogram = headerCatalogMatch.monogram,
+                                accentHex = headerCatalogMatch.accentHex,
+                                sizeDp = 46
+                            )
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = server.name,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
                             }
                         }
 

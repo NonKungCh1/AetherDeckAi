@@ -249,18 +249,29 @@ internal fun McpServerCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-                modifier = Modifier.size(44.dp)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = server.name,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(10.dp)
+            val catalogMatch = remember(server.presetType, server.name, server.endpointUrl) {
+                com.example.data.remote.McpCatalog.findMatch(server.presetType, server.name, server.endpointUrl)
+            }
+            if (catalogMatch != null) {
+                McpCatalogMonogramIcon(
+                    monogram = catalogMatch.monogram,
+                    accentHex = catalogMatch.accentHex,
+                    sizeDp = 44
                 )
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = server.name,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
             }
             Column(
                 modifier = Modifier.weight(1f),

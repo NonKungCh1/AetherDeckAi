@@ -786,7 +786,7 @@ class McpClient {
                 )
             }
 
-            // Match known catalog entries by keyword
+            // Match known catalog entries by keyword (check popularMcpCatalog then full McpCatalog)
             val matched = popularMcpCatalog.firstOrNull { tpl ->
                 val p = tpl.presetType.lowercase()
                 p in lower ||
@@ -796,6 +796,24 @@ class McpClient {
                     (p == "exa" && "exa" in lower)
             }
             if (matched != null) return matched
+
+            val catMatch = McpCatalog.items.firstOrNull { item ->
+                val p = item.presetType.lowercase().replace('_', ' ')
+                item.name.lowercase() in lower ||
+                    (p.length >= 3 && p in lower) ||
+                    item.presetType.lowercase() in lower
+            }
+            if (catMatch != null) {
+                return SuggestedMcpTemplate(
+                    name = catMatch.name,
+                    presetType = catMatch.presetType,
+                    endpointUrl = catMatch.endpointUrl,
+                    description = catMatch.descriptionTh,
+                    authGuideUrl = catMatch.authGuideUrl,
+                    authHint = catMatch.authHintTh,
+                    isRecognized = true
+                )
+            }
 
             // Fallback: build a ready-to-customize template for ANY requested service
             val displayName = cleaned.ifBlank { trimmed }.take(36).ifBlank { "Custom" }
@@ -818,6 +836,7 @@ class McpClient {
 
         fun fallbackConnectUrl(presetType: String, endpointUrl: String): String? {
             val lower = endpointUrl.lowercase()
+            McpCatalog.findMatch(presetType, "", endpointUrl)?.authGuideUrl?.let { return it }
             popularMcpCatalog.firstOrNull {
                 (presetType != "custom" && it.presetType.equals(presetType, ignoreCase = true)) ||
                     (it.presetType != "custom" && it.presetType in lower)
