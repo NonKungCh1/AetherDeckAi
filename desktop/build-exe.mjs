@@ -217,7 +217,17 @@ function updatePeChecksum(exePath) {
       execFileSync("npx", postjectArgs, { stdio: "inherit" });
     }
 
-    // Verify valid Windows PE ("MZ") header and update PE checksum
+function setPeGuiSubsystem(exePath) {
+  const buf = fs.readFileSync(exePath);
+  const peOff = buf.readUInt32LE(0x3c);
+  const optOff = peOff + 24;
+  // IMAGE_SUBSYSTEM_WINDOWS_GUI = 2 (no black console window on Windows)
+  const subsystemOff = optOff + 68;
+  buf.writeUInt16LE(2, subsystemOff);
+  fs.writeFileSync(exePath, buf);
+}
+
+    // Verify valid Windows PE ("MZ") header, switch to GUI subsystem (no black console), and update checksum
     const fd = fs.openSync(outExe, "r");
     const magic = Buffer.alloc(2);
     fs.readSync(fd, magic, 0, 2, 0);
@@ -225,7 +235,9 @@ function updatePeChecksum(exePath) {
     if (magic[0] !== 0x4d || magic[1] !== 0x5a) {
       throw new Error("Generated file does not have a valid Windows PE (MZ) header!");
     }
+    setPeGuiSubsystem(outExe);
     updatePeChecksum(outExe);
+    console.log("Set PE subsystem to WINDOWS_GUI (no console window) and updated checksum.");
 
     // Keep raw .exe in release/ for GitHub Releases, and place a ~32MB zipped .exe in docs/downloads/
     // so GitHub/Pages pushes never drop the 84MB uncompressed binary.

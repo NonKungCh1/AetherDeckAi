@@ -14,6 +14,26 @@ const HOST = process.env.HOST || "0.0.0.0";
 
 const CONFIG_DIR = path.join(os.homedir(), ".aetherdeck");
 const CONFIG_PATH = path.join(CONFIG_DIR, "config.json");
+const LOG_PATH = path.join(CONFIG_DIR, "desktop.log");
+const WINDOW_PROFILE_DIR = path.join(CONFIG_DIR, "window-profile");
+
+function writeLog(message) {
+  const line = `[${new Date().toISOString()}] ${message}`;
+  try {
+    console.log(line);
+  } catch {
+    // ignore when running under Windows GUI subsystem with no console
+  }
+  try {
+    fs.mkdirSync(CONFIG_DIR, { recursive: true });
+    if (fs.existsSync(LOG_PATH) && fs.statSync(LOG_PATH).size > 256 * 1024) {
+      fs.writeFileSync(LOG_PATH, "", "utf8");
+    }
+    fs.appendFileSync(LOG_PATH, line + "\n", "utf8");
+  } catch {
+    // ignore log write errors
+  }
+}
 
 function ensureConfig() {
   fs.mkdirSync(CONFIG_DIR, { recursive: true });
@@ -429,6 +449,306 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname === "/api/files/tree" && req.method === "GET") {
+      const requested = urlObj.searchParams.get("path") || "";
+      if (!requested) {
+        const roots = config.workspaceRoots
+          .map((r) => path.resolve(r))
+          .filter((r) => fs.existsSync(r))
+          .map((r) => ({ name: path.basename(r) || r, path: r, isDir: true, isRoot: true }));
+        sendJson(res, 200, { ok: true, path: "", entries: roots });
+        return;
+      }
+      const dir = resolveInsideWorkspace(requested);
+      const st = fs.statSync(dir);
+      if (!st.isDirectory()) throw new Error("Path is not a directory");
+      const rawEntries = fs.readdirSync(dir, { withFileTypes: true });
+      const entries = rawEntries
+        .filter((e) => !SKIP_DIRS.has(e.name) && e.name !== ".DS_Store")
+        .map((e) => {
+          const full = path.join(dir, e.name);
+          let sizeBytes = 0;
+          if (e.isFile()) {
+            try { sizeBytes = fs.statSync(full).size; } catch { /* ignore */ }
+          }
+          return { name: e.name, path: full, isDir: e.isDirectory(), sizeBytes };
+        })
+        .sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1));
+      sendJson(res, 200, { ok: true, path: dir, entries });
+      return;
+    }
+
+    if (pathname === "/api/files/create" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const targetPath = resolveInsideWorkspace(body.path || "");
+      const isDir = Boolean(body.isDir);
+      if (fs.existsSync(targetPath)) {
+        throw new Error("File or folder already exists");
+      }
+      if (isDir) {
+        fs.mkdirSync(targetPath, { recursive: true });
+      } else {
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        fs.writeFileSync(targetPath, String(body.content ?? ""), "utf8");
+      }
+      logAction("files_create", `${isDir ? "dir" : "file"}: ${targetPath}`);
+      sendJson(res, 200, { ok: true, path: targetPath, isDir });
+      return;
+    }
+
+    if (pathname === "/api/dialog/pick-folder" && req.method === "POST") {
+      if (!auth.isLocalDashboard) {
+        sendJson(res, 403, { ok: false, error: "Local app window only" });
+        return;
+      }
+      if (process.platform !== "win32") {
+        sendJson(res, 200, { ok: true, supported: false, path: "" });
+        return;
+      }
+      const chosen = await new Promise((resolve) => {
+        const psScript = [
+          "Add-Type -AssemblyName System.Windows.Forms;",
+          "$d = New-Object System.Windows.Forms.FolderBrowserDialog;",
+          "$d.Description = 'Select Workspace Folder for AetherDeckAi Desktop';",
+          "$d.ShowNewFolderButton = $true;",
+          "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }"
+        ].join(" ");
+        const p = spawn("powershell", ["-NoProfile", "-STA", "-Command", psScript], { windowsHide: true });
+        let out = "";
+        p.stdout.on("data", (d) => { out += d.toString("utf8"); });
+        p.on("close", () => resolve(out.trim()));
+        p.on("error", () => resolve(""));
+      });
+      if (chosen && fs.existsSync(chosen)) {
+        const resolved = path.resolve(chosen);
+        if (!config.workspaceRoots.includes(resolved)) {
+          config.workspaceRoots.unshift(resolved);
+          saveConfig();
+        }
+        logAction("workspace_add", resolved);
+        sendJson(res, 200, { ok: true, supported: true, path: resolved, workspaceRoots: config.workspaceRoots });
+      } else {
+        sendJson(res, 200, { ok: true, supported: true, path: "" });
+      }
+      return;
+    }
+
+    if (pathname === "/api/ai/config" && req.method === "GET") {
+      if (!auth.isLocalDashboard) {
+        sendJson(res, 403, { ok: false, error: "Local app window only" });
+        return;
+      }
+      const ai = config.ai || {};
+      const key = String(ai.apiKey || "");
+      sendJson(res, 200, {
+        ok: true,
+        provider: ai.provider || "ollama",
+        baseUrl: ai.baseUrl || "http://127.0.0.1:11434",
+        model: ai.model || "qwen2.5-coder:7b",
+        hasApiKey: key.length > 0,
+        apiKeyPreview: key.length > 6 ? `${key.slice(0, 3)}...${key.slice(-4)}` : (key ? "***" : "")
+      });
+      return;
+    }
+
+    if (pathname === "/api/ai/config" && req.method === "POST") {
+      if (!auth.isLocalDashboard) {
+        sendJson(res, 403, { ok: false, error: "Local app window only" });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const prev = config.ai || {};
+      const provider = String(body.provider || prev.provider || "ollama").trim().toLowerCase();
+      const baseUrl = String(body.baseUrl || prev.baseUrl || "").trim().replace(/\/+$/, "");
+      const model = String(body.model || prev.model || "").trim();
+      const apiKey = body.clearApiKey
+        ? ""
+        : (typeof body.apiKey === "string" && body.apiKey.trim() ? body.apiKey.trim() : (prev.apiKey || ""));
+      config.ai = { provider, baseUrl, model, apiKey };
+      saveConfig();
+      logAction("ai_config", `Updated provider=${provider}, model=${model}`);
+      sendJson(res, 200, { ok: true, provider, baseUrl, model, hasApiKey: Boolean(apiKey) });
+      return;
+    }
+
+    if (pathname === "/api/ai/chat" && req.method === "POST") {
+      if (!auth.isLocalDashboard) {
+        sendJson(res, 403, { ok: false, error: "Local app window only" });
+        return;
+      }
+      const body = await readJsonBody(req, 4 * 1024 * 1024);
+      const ai = config.ai || {};
+      const provider = String(ai.provider || "ollama").toLowerCase();
+      const baseUrl = String(ai.baseUrl || (provider === "ollama" ? "http://127.0.0.1:11434" : "")).replace(/\/+$/, "");
+      const model = String(ai.model || "").trim();
+      const apiKey = String(ai.apiKey || "").trim();
+
+      if (!model) {
+        throw new Error("กรุณาตั้งค่าชื่อโมเดลในเมนู AI Settings ก่อนใช้งาน");
+      }
+      if (provider !== "ollama" && !apiKey) {
+        throw new Error(`กรุณาใส่ API Key สำหรับ ${provider} ในเมนู AI Settings (หรือสลับเป็น Ollama ในเครื่อง)`);
+      }
+
+      const activeFile = body.activeFile && body.activeFile.path
+        ? `\nActive open file: ${body.activeFile.path}\n\`\`\`\n${String(body.activeFile.content || "").slice(0, 14_000)}\n\`\`\``
+        : "";
+      const systemPrompt = [
+        "You are AetherDeckAi Desktop Agent — a fast, accurate coding & PC automation assistant running inside the user's standalone Windows IDE.",
+        `Approved workspace folders: ${config.workspaceRoots.join(", ")}`,
+        `Allowed apps to open: ${Object.keys(APP_COMMANDS).join(", ")}`,
+        `Browser extension connected: ${isExtensionConnected() ? "YES" : "NO"}`,
+        "When you need to perform a real PC or workspace action, output ONLY one JSON block inside <tool_call>...</tool_call> tags:",
+        '- Search files: {"tool":"search_files","query":"index"}',
+        '- Read file: {"tool":"read_file","path":"FULL_PATH"}',
+        '- Write/create file: {"tool":"write_file","path":"FULL_PATH","content":"..."}',
+        '- Open app: {"tool":"open_app","app":"vscode"}',
+        '- Open website: {"tool":"open_url","url":"https://..."}',
+        '- Browser control (requires extension): {"tool":"browser_command","action":"read_page|list_tabs|open_tab|click|type|scroll","url":"","selector":"","text":"","direction":"down"}',
+        "After receiving a tool result, continue reasoning or give a clear concise Thai final answer.",
+        activeFile
+      ].join("\n");
+
+      const messages = [
+        { role: "system", content: systemPrompt },
+        ...((Array.isArray(body.messages) ? body.messages : []).slice(-16).map((m) => ({
+          role: m.role === "assistant" ? "assistant" : "user",
+          content: String(m.content || "").slice(0, 20_000)
+        })))
+      ];
+
+      async function callProvider(msgs) {
+        if (provider === "ollama") {
+          const endpoint = `${baseUrl || "http://127.0.0.1:11434"}/api/chat`;
+          const r = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ model, messages: msgs, stream: false })
+          });
+          if (!r.ok) {
+            const t = await r.text().catch(() => "");
+            throw new Error(`Ollama error HTTP ${r.status}: ${t.slice(0, 220) || "ตรวจสอบว่าเปิด Ollama และมีโมเดลนี้แล้ว"}`);
+          }
+          const d = await r.json();
+          return String(d?.message?.content || "");
+        }
+        if (provider === "gemini") {
+          const geminiUrl = `${baseUrl || "https://generativelanguage.googleapis.com"}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+          const sys = msgs.find((m) => m.role === "system")?.content || "";
+          const contents = msgs
+            .filter((m) => m.role !== "system")
+            .map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
+          const r = await fetch(geminiUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ systemInstruction: { parts: [{ text: sys }] }, contents })
+          });
+          if (!r.ok) {
+            const t = await r.text().catch(() => "");
+            throw new Error(`Gemini error HTTP ${r.status}: ${t.slice(0, 220)}`);
+          }
+          const d = await r.json();
+          return String(d?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "");
+        }
+        // OpenAI-compatible (openai, deepseek, openrouter, custom)
+        const defaultBase =
+          provider === "deepseek" ? "https://api.deepseek.com" :
+          provider === "openrouter" ? "https://openrouter.ai/api" :
+          "https://api.openai.com";
+        const rootUrl = baseUrl || defaultBase;
+        const endpoint = rootUrl.endsWith("/v1")
+          ? `${rootUrl}/chat/completions`
+          : `${rootUrl}/v1/chat/completions`;
+        const r = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`
+          },
+          body: JSON.stringify({ model, messages: msgs, temperature: 0.3 })
+        });
+        if (!r.ok) {
+          const t = await r.text().catch(() => "");
+          throw new Error(`${provider} error HTTP ${r.status}: ${t.slice(0, 220)}`);
+        }
+        const d = await r.json();
+        return String(d?.choices?.[0]?.message?.content || "");
+      }
+
+      async function executeAgentTool(call) {
+        const tool = String(call.tool || "");
+        if (tool === "search_files") {
+          const files = searchFilesInRoots(call.query || "", call.root || null, 30);
+          return { ok: true, count: files.length, files };
+        }
+        if (tool === "read_file") {
+          const target = resolveInsideWorkspace(call.path || "");
+          const content = fs.readFileSync(target, "utf8").slice(0, 20_000);
+          return { ok: true, path: target, content };
+        }
+        if (tool === "write_file") {
+          const target = resolveInsideWorkspace(call.path || "");
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.writeFileSync(target, String(call.content ?? ""), "utf8");
+          return { ok: true, path: target, bytesWritten: Buffer.byteLength(String(call.content ?? ""), "utf8") };
+        }
+        if (tool === "open_app") {
+          const launched = openAppNative(call.app);
+          return { ok: true, app: launched };
+        }
+        if (tool === "open_url") {
+          const url = String(call.url || "").trim();
+          if (!isSafeHttpUrl(url)) throw new Error("Invalid URL");
+          if (isExtensionConnected()) {
+            const resExt = await queueBrowserCommand({ action: "open_tab", url });
+            return { ok: true, via: "extension", result: resExt };
+          }
+          openUrlNative(url);
+          return { ok: true, via: "native", url };
+        }
+        if (tool === "browser_command") {
+          const resExt = await queueBrowserCommand({
+            action: String(call.action || "read_page"),
+            url: call.url || "",
+            selector: call.selector || "",
+            text: call.text || "",
+            direction: call.direction || "down"
+          });
+          return { ok: true, result: resExt };
+        }
+        throw new Error(`Unknown tool: ${tool}`);
+      }
+
+      const toolSteps = [];
+      let reply = "";
+      let workingMsgs = [...messages];
+      for (let step = 0; step < 4; step++) {
+        reply = await callProvider(workingMsgs);
+        const match = reply.match(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/i);
+        if (!match) break;
+        let parsed;
+        try {
+          parsed = JSON.parse(match[1]);
+        } catch {
+          break;
+        }
+        let toolRes;
+        try {
+          toolRes = await executeAgentTool(parsed);
+          logAction("ai_tool", `${parsed.tool}: ok`);
+        } catch (err) {
+          toolRes = { ok: false, error: err.message };
+          logAction("ai_tool", `${parsed.tool}: ${err.message}`, false);
+        }
+        toolSteps.push({ tool: parsed.tool, args: parsed, result: toolRes });
+        workingMsgs.push({ role: "assistant", content: reply });
+        workingMsgs.push({ role: "user", content: `Tool result (${parsed.tool}): ${JSON.stringify(toolRes).slice(0, 12_000)}` });
+      }
+      const cleanReply = reply.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "").trim();
+      sendJson(res, 200, { ok: true, reply: cleanReply || reply, toolSteps, provider, model });
+      return;
+    }
+
     if (pathname === "/api/open-url" && req.method === "POST") {
       const body = await readJsonBody(req);
       const url = String(body.url || "").trim();
@@ -498,6 +818,17 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname === "/api/quit" && req.method === "POST") {
+      if (!auth.isLocalDashboard) {
+        sendJson(res, 403, { ok: false, error: "Local app window only" });
+        return;
+      }
+      sendJson(res, 200, { ok: true, quitting: true });
+      writeLog("Quit requested from desktop window");
+      setTimeout(() => process.exit(0), 150);
+      return;
+    }
+
     sendJson(res, 404, { ok: false, error: "Not found" });
   } catch (err) {
     logAction("error", `${pathname}: ${err.message}`, false);
@@ -507,39 +838,84 @@ const server = http.createServer(async (req, res) => {
 
 const DASHBOARD_URL = `http://127.0.0.1:${PORT}`;
 
-function maybeOpenDashboard() {
-  if (process.platform === "win32" && !process.env.NO_OPEN) {
+function findWindowsAppBrowser() {
+  const pf = process.env.ProgramFiles || "C:\\Program Files";
+  const pf86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
+  const localApp = process.env.LOCALAPPDATA || "";
+  const candidates = [
+    path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"),
+    path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
+    localApp ? path.join(localApp, "Microsoft", "Edge", "Application", "msedge.exe") : "",
+    path.join(pf, "Google", "Chrome", "Application", "chrome.exe"),
+    path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"),
+    localApp ? path.join(localApp, "Google", "Chrome", "Application", "chrome.exe") : ""
+  ].filter(Boolean);
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+function launchDesktopWindow(exitOnClose = true) {
+  if (process.platform !== "win32" || process.env.NO_OPEN) return;
+  const appBrowser = findWindowsAppBrowser();
+  if (appBrowser) {
     try {
-      openUrlNative(DASHBOARD_URL);
+      fs.mkdirSync(WINDOW_PROFILE_DIR, { recursive: true });
+      const launchedAt = Date.now();
+      const args = [
+        `--app=${DASHBOARD_URL}`,
+        `--user-data-dir=${WINDOW_PROFILE_DIR}`,
+        "--window-size=1200,820",
+        "--new-window",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-extensions",
+        "--disable-background-mode"
+      ];
+      const winProc = spawn(appBrowser, args, {
+        stdio: "ignore",
+        windowsHide: false
+      });
+      writeLog(`Launched standalone app window via ${path.basename(appBrowser)}`);
+      if (exitOnClose) {
+        winProc.on("exit", (code) => {
+          const ranMs = Date.now() - launchedAt;
+          if (ranMs >= 3000) {
+            writeLog(`App window closed after ${Math.round(ranMs / 1000)}s (code=${code}), shutting down.`);
+            process.exit(0);
+          } else {
+            writeLog(`App window launcher exited early (${ranMs}ms); keeping server running.`);
+          }
+        });
+      }
+      winProc.on("error", () => openUrlNative(DASHBOARD_URL));
+      return;
     } catch {
-      // ignore if browser cannot be launched automatically
+      // fall through to default browser
     }
+  }
+  try {
+    openUrlNative(DASHBOARD_URL);
+  } catch {
+    // ignore if no browser available
   }
 }
 
+process.on("uncaughtException", (err) => {
+  writeLog(`Uncaught exception: ${err?.stack || err}`);
+});
+
 server.on("error", (err) => {
   if (err && err.code === "EADDRINUSE") {
-    console.log(`\nAetherDeckAi Desktop Companion is already running on ${DASHBOARD_URL}`);
-    maybeOpenDashboard();
-    process.exit(0);
+    writeLog(`Already running on ${DASHBOARD_URL}; opening app window.`);
+    launchDesktopWindow(false);
+    setTimeout(() => process.exit(0), 600);
+    return;
   }
-  console.error("Failed to start server:", err?.message || err);
+  writeLog(`Failed to start server: ${err?.message || err}`);
   process.exit(1);
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`\n================================================`);
-  console.log(`  AetherDeckAi Desktop Companion v${VERSION}`);
-  console.log(`================================================`);
-  console.log(`  Dashboard UI  : ${DASHBOARD_URL}`);
-  getLanUrls().forEach((u) => {
-    if (!u.includes("127.0.0.1")) console.log(`  Mobile Wi-Fi  : ${u}`);
-  });
-  console.log(`  Pairing Token : ${config.pairingToken}`);
-  console.log(`  Config File   : ${CONFIG_PATH}`);
-  console.log(`  Workspaces    : ${config.workspaceRoots.join(", ")}`);
-  console.log(`================================================`);
-  console.log(`  Keep this window open while using with mobile/extension.`);
-  console.log(`  Press Ctrl+C to stop.\n`);
-  maybeOpenDashboard();
+  writeLog(`AetherDeckAi Desktop Companion v${VERSION} started at ${DASHBOARD_URL}`);
+  writeLog(`Workspaces: ${config.workspaceRoots.join(", ")}`);
+  launchDesktopWindow(true);
 });

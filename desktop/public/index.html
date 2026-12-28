@@ -3,93 +3,286 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AetherDeckAi Desktop Companion • 1.0.0-bata</title>
+  <title>AetherDeckAi Desktop • 1.0.0-bata</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="logo-dot"></div>
-      <div>
-        <h1>AetherDeckAi Desktop <span class="badge">v1.0.0-bata</span></h1>
-        <p class="sub">เชื่อมบัญชีเดียวกับมือถือ • ค้นหาไฟล์ • เปิดโปรแกรม • เขียนโค้ด • ควบคุมเว็บ</p>
+  <div class="ide-shell">
+    <!-- Top Title Bar -->
+    <header class="titlebar">
+      <div class="titlebar__left">
+        <span class="brand-mark" aria-hidden="true">◆</span>
+        <strong class="brand-name">AetherDeckAi</strong>
+        <span class="ver-pill">1.0.0-bata</span>
+        <button id="pickFolderTopBtn" class="crumb-btn" type="button" title="เพิ่มโฟลเดอร์โปรเจกต์">
+          <span id="activeWorkspaceLabel">Workspace</span>
+        </button>
       </div>
-    </div>
-    <div class="status-group">
-      <span id="extStatus" class="pill pill--off">Extension: Disconnected</span>
-      <button id="refreshBtn" class="btn btn--ghost" type="button">รีเฟรช</button>
-    </div>
-  </header>
-
-  <main class="grid">
-    <!-- Pairing & Account Card -->
-    <section class="card">
-      <h2>1. บัญชี &amp; การจับคู่มือถือ / ส่วนเสริม</h2>
-      <label class="field">
-        <span>อีเมลบัญชี Google เดียวกับมือถือ (เว้นว่างเพื่อรับทุกเครื่องที่มี Token)</span>
-        <input id="accountEmail" type="email" placeholder="example@gmail.com" />
-      </label>
-      <label class="field">
-        <span>โฟลเดอร์ Workspace บนคอม (แยกด้วยบรรทัดใหม่)</span>
-        <textarea id="workspaceRoots" rows="3"></textarea>
-      </label>
-      <div class="row">
-        <button id="saveAccountBtn" class="btn btn--primary" type="button">บันทึกการตั้งค่า</button>
-        <button id="rotateTokenBtn" class="btn btn--ghost" type="button">สุ่ม Token ใหม่</button>
-      </div>
-      <div class="kv">
-        <span>Pairing Token</span>
-        <div class="copy-row">
-          <code id="pairingToken">-</code>
-          <button id="copyTokenBtn" class="btn btn--xs" type="button">คัดลอก</button>
+      <div class="titlebar__center">
+        <div class="quick-search-wrap">
+          <input id="globalSearchInput" type="text" placeholder="ค้นหาไฟล์ในโปรเจกต์... (กด Enter)" />
         </div>
       </div>
-      <div class="kv">
-        <span>URL สำหรับมือถือ (Wi-Fi เดียวกัน)</span>
-        <div id="lanUrls" class="url-list"></div>
+      <div class="titlebar__right">
+        <span id="extStatus" class="status-pill status-pill--off">Extension</span>
+        <button id="openAiSettingsBtn" class="tb-btn" type="button" title="ตั้งค่า AI Provider">AI</button>
+        <button id="openPairingBtn" class="tb-btn" type="button" title="จับคู่มือถือ &amp; บัญชี">Sync</button>
+        <button id="quitBtn" class="tb-btn tb-btn--danger" type="button" title="ปิดโปรแกรม">ปิด</button>
       </div>
-    </section>
+    </header>
 
-    <!-- File Search & Code Editor -->
-    <section class="card">
-      <h2>2. ค้นหาไฟล์ &amp; เขียนโค้ดในคอม</h2>
-      <div class="row">
-        <input id="fileQuery" type="text" placeholder="ค้นหาชื่อไฟล์ เช่น index.html, main.py" />
-        <button id="searchFilesBtn" class="btn btn--primary" type="button">ค้นหา</button>
-      </div>
-      <div id="fileResults" class="file-list"></div>
-      <label class="field">
-        <span>พาธไฟล์ (สร้างใหม่หรือแก้ไขภายใน Workspace)</span>
-        <input id="editorPath" type="text" placeholder="/path/to/workspace/hello.py" />
-      </label>
-      <textarea id="editorContent" rows="6" class="code" placeholder="// เนื้อหาโค้ด..."></textarea>
-      <div class="row">
-        <button id="saveFileBtn" class="btn btn--primary" type="button">บันทึกไฟล์</button>
-      </div>
-    </section>
+    <!-- Main 3-Pane IDE Body -->
+    <div class="ide-body">
+      <!-- Left Activity Rail -->
+      <nav class="activity-bar" aria-label="Workspace views">
+        <button class="act-btn active" data-panel="explorer" type="button" title="ไฟล์โปรเจกต์">
+          <svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+        </button>
+        <button class="act-btn" data-panel="search" type="button" title="ค้นหาไฟล์">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+        <button class="act-btn" data-panel="browser" type="button" title="ควบคุมเว็บ &amp; เปิดโปรแกรม">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+        </button>
+        <button class="act-btn" data-panel="logs" type="button" title="ประวัติคำสั่ง">
+          <svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h10M5 17h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+        <div class="act-spacer"></div>
+        <button class="act-btn" id="toggleAgentBtn" type="button" title="ซ่อน/แสดง AI Agent">
+          <svg viewBox="0 0 24 24"><path d="M12 3l2.4 5.6L20 11l-5.6 2.4L12 19l-2.4-5.6L4 11l5.6-2.4L12 3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+        </button>
+      </nav>
 
-    <!-- Apps & Web Control -->
-    <section class="card">
-      <h2>3. เปิดโปรแกรม &amp; ควบคุมเว็บ (ผ่าน Extension)</h2>
-      <div class="row">
-        <input id="urlInput" type="url" placeholder="https://github.com" />
-        <button id="openUrlBtn" class="btn btn--primary" type="button">เปิดเว็บ</button>
-      </div>
-      <div class="chips" id="appButtons"></div>
-      <div class="row">
-        <button id="readPageBtn" class="btn btn--ghost" type="button">อ่านหน้าเว็บปัจจุบัน</button>
-        <button id="listTabsBtn" class="btn btn--ghost" type="button">ดูแท็บที่เปิด</button>
-        <button id="scrollDownBtn" class="btn btn--ghost" type="button">เลื่อนลง</button>
-      </div>
-      <pre id="browserResult" class="output">พร้อมรับคำสั่ง...</pre>
-    </section>
+      <!-- Left Collapsible Sidebar -->
+      <aside class="sidebar" id="sidebar">
+        <!-- Explorer Panel -->
+        <section class="side-panel active" data-panel="explorer">
+          <div class="panel-head">
+            <span>EXPLORER</span>
+            <div class="panel-actions">
+              <button id="newFileBtn" class="icon-btn" type="button" title="สร้างไฟล์ใหม่">+</button>
+              <button id="newFolderBtn" class="icon-btn" type="button" title="สร้างโฟลเดอร์ใหม่">⊞</button>
+              <button id="addWorkspaceBtn" class="icon-btn" type="button" title="เพิ่มโฟลเดอร์ Workspace">…</button>
+              <button id="refreshTreeBtn" class="icon-btn" type="button" title="รีเฟรช">↻</button>
+            </div>
+          </div>
+          <div id="fileTree" class="file-tree"></div>
+        </section>
 
-    <!-- Audit Log -->
-    <section class="card">
-      <h2>4. บันทึกคำสั่งล่าสุด (Audit Log)</h2>
-      <div id="auditLogs" class="log-list"></div>
-    </section>
-  </main>
+        <!-- Search Panel -->
+        <section class="side-panel" data-panel="search">
+          <div class="panel-head"><span>SEARCH FILES</span></div>
+          <div class="panel-pad">
+            <div class="input-row">
+              <input id="fileQuery" type="text" placeholder="ชื่อไฟล์ เช่น index.html" />
+              <button id="searchFilesBtn" class="btn btn--primary btn--sm" type="button">หา</button>
+            </div>
+          </div>
+          <div id="fileResults" class="search-results"></div>
+        </section>
+
+        <!-- Browser & Apps Panel -->
+        <section class="side-panel" data-panel="browser">
+          <div class="panel-head"><span>APPS &amp; WEB CONTROL</span></div>
+          <div class="panel-pad stack">
+            <label class="mini-label">เปิดโปรแกรมบนเครื่อง</label>
+            <div class="app-grid" id="appButtons"></div>
+
+            <label class="mini-label">เปิดเว็บไซต์ / แท็บ</label>
+            <div class="input-row">
+              <input id="urlInput" type="url" placeholder="https://github.com" />
+              <button id="openUrlBtn" class="btn btn--primary btn--sm" type="button">เปิด</button>
+            </div>
+
+            <label class="mini-label">สั่งงาน Chrome / Edge Extension</label>
+            <div class="btn-row">
+              <button id="readPageBtn" class="btn btn--ghost btn--xs" type="button">อ่านหน้า</button>
+              <button id="listTabsBtn" class="btn btn--ghost btn--xs" type="button">ดูแท็บ</button>
+              <button id="scrollDownBtn" class="btn btn--ghost btn--xs" type="button">เลื่อนลง</button>
+            </div>
+            <pre id="browserResult" class="mini-output">พร้อมรับคำสั่ง...</pre>
+          </div>
+        </section>
+
+        <!-- Logs Panel -->
+        <section class="side-panel" data-panel="logs">
+          <div class="panel-head">
+            <span>AUDIT LOG</span>
+            <button id="refreshLogsBtn" class="icon-btn" type="button" title="รีเฟรช">↻</button>
+          </div>
+          <div id="auditLogs" class="log-list"></div>
+        </section>
+      </aside>
+
+      <!-- Center Code Editor & Preview -->
+      <main class="editor-area">
+        <div class="tabs-bar">
+          <div id="editorTabs" class="tabs-list"></div>
+          <div class="tabs-actions">
+            <button id="previewToggleBtn" class="tb-btn hidden" type="button">Preview</button>
+            <button id="saveFileBtn" class="btn btn--primary btn--xs" type="button" title="บันทึกไฟล์ (Ctrl+S)">Save</button>
+          </div>
+        </div>
+
+        <div id="editorWelcome" class="welcome-view">
+          <div class="welcome-card">
+            <div class="welcome-logo">◆</div>
+            <h1>AetherDeckAi Desktop</h1>
+            <p class="muted">Workspace เขียนโค้ด + AI Agent ควบคุมไฟล์ โปรแกรม และเบราว์เซอร์ได้ในหน้าต่างเดียว</p>
+            <div class="welcome-actions">
+              <button id="welcomeOpenFolderBtn" class="btn btn--primary" type="button">เปิดโฟลเดอร์โปรเจกต์</button>
+              <button id="welcomeNewFileBtn" class="btn btn--ghost" type="button">สร้างไฟล์ใหม่</button>
+              <button id="welcomeAiBtn" class="btn btn--ghost" type="button">ตั้งค่า AI Provider</button>
+            </div>
+            <div class="shortcuts">
+              <span><kbd>Ctrl</kbd>+<kbd>S</kbd> บันทึกไฟล์</span>
+              <span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> ส่งคำสั่งให้ AI</span>
+              <span><kbd>Sync</kbd> เชื่อมมือถือ &amp; Extension</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="editorContainer" class="editor-container hidden">
+          <div class="code-split" id="codeSplit">
+            <div class="code-wrap">
+              <pre id="lineNumbers" class="gutter" aria-hidden="true">1</pre>
+              <textarea id="editorContent" class="code-input" spellcheck="false" placeholder="// เริ่มเขียนโค้ด..."></textarea>
+            </div>
+            <iframe id="htmlPreview" class="html-preview hidden" sandbox="allow-scripts" title="HTML Preview"></iframe>
+          </div>
+        </div>
+      </main>
+
+      <!-- Right AI Agent Panel -->
+      <aside class="agent-pane" id="agentPane">
+        <div class="agent-head">
+          <div class="agent-title">
+            <span class="spark">✦</span>
+            <strong>Agent</strong>
+            <span id="agentModelBadge" class="model-chip">ollama</span>
+          </div>
+          <div class="panel-actions">
+            <button id="clearChatBtn" class="icon-btn" type="button" title="ล้างแชท">↺</button>
+            <button id="agentSettingsBtn" class="icon-btn" type="button" title="ตั้งค่าโมเดล">⚙</button>
+          </div>
+        </div>
+
+        <div id="agentMessages" class="agent-messages">
+          <div class="msg msg--sys">
+            พร้อมช่วยเขียนโค้ด ค้นหา/แก้ไขไฟล์ เปิดโปรแกรม และควบคุมแท็บเว็บ<br />
+            กดปุ่ม <strong>⚙</strong> ด้านบนเพื่อเชื่อมต่อ <strong>Ollama</strong> ในเครื่อง หรือใส่ API Key (Gemini / OpenAI / DeepSeek / OpenRouter)
+          </div>
+        </div>
+
+        <div class="agent-chips">
+          <button class="prompt-chip" data-prompt="อธิบายไฟล์ที่เปิดอยู่ตอนนี้สั้นๆ เข้าใจง่าย" type="button">อธิบายไฟล์นี้</button>
+          <button class="prompt-chip" data-prompt="ช่วยตรวจสอบบั๊กและปรับปรุงโค้ดในไฟล์ที่เปิดอยู่" type="button">เช็กบั๊ก</button>
+          <button class="prompt-chip" data-prompt="ค้นหาไฟล์ทั้งหมดใน Workspace แล้วสรุปโครงสร้างโปรเจกต์" type="button">สรุปโปรเจกต์</button>
+          <button class="prompt-chip" data-prompt="อ่านหน้าเว็บที่กำลังเปิดอยู่ในเบราว์เซอร์แล้วสรุปให้หน่อย" type="button">อ่านแท็บเว็บ</button>
+        </div>
+
+        <div class="agent-composer">
+          <label class="ctx-toggle">
+            <input id="attachActiveFile" type="checkbox" checked />
+            <span id="activeFileCtxLabel">แนบไฟล์ที่เปิดอยู่</span>
+          </label>
+          <textarea id="agentInput" rows="3" placeholder="สั่งให้ AI เขียนโค้ด แก้ไฟล์ เปิดโปรแกรม หรือคุมเว็บ..."></textarea>
+          <div class="composer-foot">
+            <span class="muted small">Ctrl+Enter เพื่อส่ง</span>
+            <button id="agentSendBtn" class="btn btn--primary btn--sm" type="button">ส่งคำสั่ง</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Bottom Status Bar -->
+    <footer class="statusbar">
+      <div class="sb-left">
+        <span class="sb-item sb-ok">● Local Ready</span>
+        <span id="sbFile" class="sb-item">No file open</span>
+      </div>
+      <div class="sb-right">
+        <span id="sbCursor" class="sb-item">Ln 1, Col 1</span>
+        <span id="sbLang" class="sb-item">Plain</span>
+        <span class="sb-item">UTF-8</span>
+        <button id="sbCopyTokenBtn" class="sb-btn" type="button">Copy Token</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Modal: Mobile Pairing & Workspace Sync -->
+  <div id="pairingModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pairingTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="pairingTitle">เชื่อมมือถือ &amp; ส่วนเสริม (Sync)</h2>
+        <button class="icon-btn modal-close" data-close="pairingModal" type="button">×</button>
+      </div>
+      <div class="modal-body stack">
+        <label class="field">
+          <span>อีเมลบัญชี Google เดียวกับมือถือ</span>
+          <input id="accountEmail" type="email" placeholder="example@gmail.com" />
+        </label>
+        <label class="field">
+          <span>โฟลเดอร์ Workspace (แยกด้วยบรรทัดใหม่)</span>
+          <textarea id="workspaceRoots" rows="3"></textarea>
+        </label>
+        <div class="btn-row">
+          <button id="saveAccountBtn" class="btn btn--primary btn--sm" type="button">บันทึกการตั้งค่า</button>
+          <button id="rotateTokenBtn" class="btn btn--ghost btn--sm" type="button">สุ่ม Token ใหม่</button>
+        </div>
+        <div class="kv-box">
+          <span class="mini-label">Pairing Token</span>
+          <div class="input-row">
+            <code id="pairingToken">-</code>
+            <button id="copyTokenBtn" class="btn btn--ghost btn--xs" type="button">คัดลอก</button>
+          </div>
+        </div>
+        <div class="kv-box">
+          <span class="mini-label">URL สำหรับมือถือ (Wi-Fi เดียวกัน)</span>
+          <div id="lanUrls" class="url-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: AI Provider Settings -->
+  <div id="aiModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="aiTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="aiTitle">ตั้งค่า AI Agent (BYOK)</h2>
+        <button class="icon-btn modal-close" data-close="aiModal" type="button">×</button>
+      </div>
+      <div class="modal-body stack">
+        <label class="field">
+          <span>Provider</span>
+          <select id="aiProvider">
+            <option value="ollama">Ollama (ในเครื่อง — ไม่ต้องใช้ API Key)</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">OpenAI</option>
+            <option value="deepseek">DeepSeek</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="custom">Custom (OpenAI-compatible)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Base URL</span>
+          <input id="aiBaseUrl" type="url" placeholder="http://127.0.0.1:11434" />
+        </label>
+        <label class="field">
+          <span>Model</span>
+          <input id="aiModel" type="text" placeholder="qwen2.5-coder:7b" />
+        </label>
+        <label class="field">
+          <span>API Key <small id="aiKeyState" class="muted"></small></span>
+          <input id="aiApiKey" type="password" placeholder="เว้นว่างหากใช้ Ollama หรือต้องการใช้คีย์เดิม" />
+        </label>
+        <div class="btn-row">
+          <button id="saveAiBtn" class="btn btn--primary btn--sm" type="button">บันทึก AI Settings</button>
+          <button id="clearAiKeyBtn" class="btn btn--ghost btn--sm" type="button">ลบ API Key</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <div id="toast" class="toast"></div>
   <script src="./app.js"></script>
