@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,7 +45,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -101,6 +108,26 @@ fun PermissionOnboardingScreen(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) onGrantFolderAccess(uri)
+    }
+
+    var allFilesGranted by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Environment.isExternalStorageManager()
+            } else {
+                true
+            }
+        )
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                allFilesGranted = Environment.isExternalStorageManager()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val bgBrush = Brush.verticalGradient(
@@ -182,23 +209,37 @@ fun PermissionOnboardingScreen(
                 testTag = "perm_request_notifications_button"
             )
 
-            // 2. Folder access card (1-tap system folder approval via Play-compliant SAF)
-            val hasFolder = authorizedFolderName.isNotBlank()
+            // 2. Whole-device All Files Access (Android 11+) avoiding blocked SAF root folder picker
+            val hasFolder = allFilesGranted || authorizedFolderName.isNotBlank()
             PermissionOnboardingCard(
                 icon = Icons.Outlined.FolderOpen,
                 accentColor = AmberWarning,
                 title = strings.permFolderTitle,
-                description = if (hasFolder) {
-                    "${strings.folderAccessActive} $authorizedFolderName\n${strings.permFolderDesc}"
-                } else {
-                    strings.permFolderDesc
+                description = when {
+                    allFilesGranted -> "อนุญาตเข้าถึงไฟล์ทั้งเครื่องเรียบร้อยแล้ว (ไม่ต้องเลือกโฟลเดอร์ทีละอัน)"
+                    authorizedFolderName.isNotBlank() -> "${strings.folderAccessActive} $authorizedFolderName\n${strings.permFolderDesc}"
+                    else -> "แตะเพื่อเปิดสิทธิ์เข้าถึงไฟล์ทั้งเครื่อง (แก้ปัญหา Android บล็อกโฟลเดอร์หลัก \"Can't use this folder\")"
                 },
                 statusText = if (hasFolder) strings.permGrantedBadge else null,
                 statusColor = TerminalEmerald,
-                actionLabel = if (hasFolder) strings.permGrantedBadge else strings.permSelectFolderBtn,
+                actionLabel = if (hasFolder) strings.permGrantedBadge else "อนุญาตทั้งเครื่อง",
                 actionEnabled = !hasFolder,
                 onAction = {
-                    runCatching { folderLauncher.launch(null) }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val launched = runCatching {
+                            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                                data = Uri.parse("package:${context.packageName}")
+                            }
+                            context.startActivity(intent)
+                        }.isSuccess
+                        if (!launched) {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                            }
+                        }
+                    } else {
+                        runCatching { folderLauncher.launch(null) }
+                    }
                 },
                 testTag = "perm_request_folder_button"
             )

@@ -124,6 +124,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
     val isRunningLinux by viewModel.isRunningLinux.collectAsStateWithLifecycle()
     val providerTestStatus by viewModel.providerTestStatus.collectAsStateWithLifecycle()
     val providerQuotas by viewModel.providerQuotas.collectAsStateWithLifecycle()
+    val desktopBridgeStatus by viewModel.desktopBridgeStatus.collectAsStateWithLifecycle()
     val mcpTestStatus by viewModel.mcpTestStatus.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
@@ -669,7 +670,11 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         onCheckUpdates = { viewModel.checkForAppUpdates(manual = true) },
                                         onDownloadAndInstallUpdate = viewModel::downloadAndInstallUpdate,
                                         onInstallDownloadedApk = viewModel::installDownloadedApk,
-                                        onOpenExternalUrl = viewModel::openExternalUrl
+                                        onOpenExternalUrl = viewModel::openExternalUrl,
+                                        desktopBridgeStatus = desktopBridgeStatus,
+                                        hasDesktopBridgeToken = viewModel.getDesktopBridgeToken().isNotBlank(),
+                                        onSaveDesktopBridge = viewModel::saveDesktopBridgeConfig,
+                                        onTestDesktopBridge = { viewModel.testDesktopBridge() }
                                     )
                                 }
                     }

@@ -42,6 +42,29 @@ class AiClient {
         return base
     }
 
+    fun normalizeOllamaBaseUrl(rawUrl: String): String {
+        var base = rawUrl.trim()
+        if (base.isBlank()) return "http://10.0.2.2:11434"
+        if (!base.startsWith("http://", ignoreCase = true) && !base.startsWith("https://", ignoreCase = true)) {
+            base = "http://$base"
+        }
+        base = base.trimEnd('/')
+            .removeSuffix("/api/chat")
+            .removeSuffix("/api/tags")
+            .removeSuffix("/v1")
+            .trimEnd('/')
+        // Auto-fix common typo "100.2.2" -> Android Emulator host loopback "10.0.2.2"
+        if (base.contains("://100.2.2")) {
+            base = base.replace("://100.2.2", "://10.0.2.2")
+        }
+        return base
+    }
+
+    private fun formatOllamaError(base: String, error: Throwable): String {
+        val raw = error.localizedMessage ?: "Connection failed"
+        return "$raw — URL ที่ใช้: $base | วิธีแก้: (1) บน Emulator ให้ใช้ http://10.0.2.2:11434 และเปิด OLLAMA_HOST=0.0.0.0 บนคอม (2) บนมือถือจริงให้ใส่ IP Wi-Fi ของคอม เช่น http://192.168.1.xxx:11434 (3) บน Termux ให้ใช้ http://127.0.0.1:11434"
+    }
+
     suspend fun streamChat(
         provider: ProviderConfigEntity,
         modelId: String,
@@ -62,11 +85,16 @@ class AiClient {
             when (provider.providerType) {
                 "anthropic" -> callAnthropic(provider.id, base, modelId, cleanKey, history, systemPrompt, attachments, onDelta)
                 "gemini" -> callGemini(provider.id, normalizeGeminiBaseUrl(base), modelId, cleanKey, history, systemPrompt, attachments, onDelta)
-                "ollama" -> callOllama(provider.id, base, modelId, history, systemPrompt, attachments, onDelta)
+                "ollama" -> callOllama(provider.id, normalizeOllamaBaseUrl(base), modelId, history, systemPrompt, attachments, onDelta)
                 else -> callOpenAiCompatible(provider.id, base, modelId, cleanKey, history, systemPrompt, attachments, onDelta)
             }
         } catch (e: Exception) {
-            AiStreamResult("", e.localizedMessage ?: "Network request failed")
+            val msg = if (provider.providerType == "ollama") {
+                formatOllamaError(normalizeOllamaBaseUrl(base), e)
+            } else {
+                e.localizedMessage ?: "Network request failed"
+            }
+            AiStreamResult("", msg)
         }
         ProviderQuotaTracker.recordUsageEstimate(
             providerId = provider.id,
@@ -82,10 +110,10 @@ class AiClient {
         provider: ProviderConfigEntity,
         apiKey: String?
     ): Result<String> = withContext(Dispatchers.IO) {
-        val base = if (provider.providerType == "gemini") {
-            normalizeGeminiBaseUrl(provider.baseUrl)
-        } else {
-            provider.baseUrl.trim().trimEnd('/')
+        val base = when (provider.providerType) {
+            "gemini" -> normalizeGeminiBaseUrl(provider.baseUrl)
+            "ollama" -> normalizeOllamaBaseUrl(provider.baseUrl)
+            else -> provider.baseUrl.trim().trimEnd('/')
         }
         if (!base.startsWith("http://") && !base.startsWith("https://")) {
             return@withContext Result.failure(IllegalArgumentException("Base URL must start with http:// or https://"))
@@ -128,7 +156,11 @@ class AiClient {
                 }
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            if (provider.providerType == "ollama") {
+                Result.failure(RuntimeException(formatOllamaError(base, e), e))
+            } else {
+                Result.failure(e)
+            }
         }
     }
 
@@ -273,7 +305,7 @@ class AiClient {
     }
 
     suspend fun fetchOllamaModels(baseUrl: String): Result<List<String>> = withContext(Dispatchers.IO) {
-        val base = baseUrl.trimEnd('/')
+        val base = normalizeOllamaBaseUrl(baseUrl)
         if (!base.startsWith("http://") && !base.startsWith("https://")) {
             return@withContext Result.failure(IllegalArgumentException("URL must start with http:// or https://"))
         }
@@ -293,7 +325,7 @@ class AiClient {
                 Result.success(names)
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(RuntimeException(formatOllamaError(base, e), e))
         }
     }
 

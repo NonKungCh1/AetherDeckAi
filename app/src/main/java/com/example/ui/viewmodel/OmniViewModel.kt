@@ -19,6 +19,8 @@ import com.example.data.local.SkillEntity
 import com.example.BuildConfig
 import com.example.data.remote.AppReleaseInfo
 import com.example.data.remote.AppUpdateManager
+import com.example.data.remote.DesktopBridgeClient
+import com.example.data.remote.DesktopHealthStatus
 import com.example.data.remote.ImportedSkillDraft
 import com.example.data.remote.McpClient
 import com.example.data.remote.McpDiscoverResult
@@ -128,6 +130,45 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
     val mcpTestStatus: StateFlow<Map<String, TestStatus>> = _mcpTestStatus.asStateFlow()
 
     val providerQuotas: StateFlow<Map<String, ProviderQuotaState>> = ProviderQuotaTracker.states
+
+    private val _desktopBridgeStatus = MutableStateFlow<DesktopHealthStatus?>(null)
+    val desktopBridgeStatus: StateFlow<DesktopHealthStatus?> = _desktopBridgeStatus.asStateFlow()
+
+    fun getDesktopBridgeToken(): String =
+        container.keyVault.getSecret(SecureKeyVault.DESKTOP_BRIDGE_TOKEN).orEmpty()
+
+    fun saveDesktopBridgeConfig(url: String, token: String) {
+        viewModelScope.launch {
+            val cleanUrl = DesktopBridgeClient.normalizeUrl(url)
+            container.preferences.setDesktopBridgeUrl(cleanUrl)
+            if (token.isNotBlank()) {
+                container.keyVault.setSecret(SecureKeyVault.DESKTOP_BRIDGE_TOKEN, token.trim())
+            }
+            if (cleanUrl.isNotBlank()) {
+                testDesktopBridge(cleanUrl, token.ifBlank { getDesktopBridgeToken() })
+            } else {
+                _desktopBridgeStatus.value = null
+            }
+        }
+    }
+
+    fun testDesktopBridge(urlOverride: String? = null, tokenOverride: String? = null) {
+        viewModelScope.launch {
+            val url = DesktopBridgeClient.normalizeUrl(urlOverride ?: prefs.value.desktopBridgeUrl)
+            val tok = (tokenOverride ?: getDesktopBridgeToken()).trim()
+            val email = _currentUser.value?.email.orEmpty()
+            val status = DesktopBridgeClient.checkStatus(url, tok, email)
+            _desktopBridgeStatus.value = status
+            _events.tryEmit(
+                if (status.ok) {
+                    val extText = if (status.extensionConnected) "Extension เชื่อมต่อแล้ว" else "ยังไม่ได้เชื่อม Extension"
+                    "PC Companion v${status.version} พร้อมใช้งาน • $extText"
+                } else {
+                    "เชื่อมต่อ PC Companion ไม่ได้: ${status.error}"
+                }
+            )
+        }
+    }
 
     fun refreshProviderBalance(provider: ProviderConfigEntity) {
         viewModelScope.launch {
@@ -957,16 +998,68 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         initialReply: String,
         onProgress: (String) -> Unit
     ): String {
-        val callBlockRegex = Regex("```mcp_call\\s*\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+        val callBlockRegex = Regex("```(mcp_call|desktop_call)\\s*\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
         var currentReply = initialReply
         val logBuilder = StringBuilder()
         var workingHistory = baseHistory
 
         repeat(2) { step ->
             val match = callBlockRegex.find(currentReply) ?: return@runMcpToolLoopIfRequested if (logBuilder.isEmpty()) currentReply else "$logBuilder\n\n$currentReply"
-            val jsonRaw = match.groupValues[1].trim()
+            val blockType = match.groupValues[1].lowercase()
+            val jsonRaw = match.groupValues[2].trim()
             val parsed = runCatching { org.json.JSONObject(jsonRaw) }.getOrNull()
                 ?: return@runMcpToolLoopIfRequested if (logBuilder.isEmpty()) currentReply else "$logBuilder\n\n$currentReply"
+
+            if (blockType == "desktop_call") {
+                val action = parsed.optString("action").trim()
+                val args = parsed.optJSONObject("arguments") ?: org.json.JSONObject()
+                val bridgeUrl = prefs.value.desktopBridgeUrl
+                val bridgeToken = getDesktopBridgeToken()
+                if (action.isBlank() || bridgeUrl.isBlank() || bridgeToken.isBlank()) {
+                    logBuilder.appendLine("> ⚠️ PC Companion ยังไม่ได้เชื่อมต่อ")
+                    return "$logBuilder\n\n$currentReply"
+                }
+                onProgress("$logBuilder\n> 💻 กำลังสั่งงานคอม: **`$action`**...")
+                val desktopRes = DesktopBridgeClient.executeCommand(
+                    baseUrl = bridgeUrl,
+                    token = bridgeToken,
+                    accountEmail = _currentUser.value?.email.orEmpty(),
+                    action = action,
+                    args = args
+                )
+                val outText = desktopRes.fold(
+                    onSuccess = { it.take(6000) },
+                    onFailure = { "Error: ${it.localizedMessage ?: "desktop command failed"}" }
+                )
+                val icon = if (desktopRes.isSuccess) "✅" else "⚠️"
+                logBuilder.appendLine("> $icon **PC Companion → `$action`** executed")
+                onProgress("$logBuilder\n\n⏳ กำลังวิเคราะห์ผลลัพธ์จากคอมพิวเตอร์...")
+                workingHistory = workingHistory + listOf(
+                    MessageEntity(
+                        id = "desk_ai_$step",
+                        conversationId = baseHistory.firstOrNull()?.conversationId.orEmpty(),
+                        role = "assistant",
+                        content = currentReply
+                    ),
+                    MessageEntity(
+                        id = "desk_res_$step",
+                        conversationId = baseHistory.firstOrNull()?.conversationId.orEmpty(),
+                        role = "user",
+                        content = "PC Companion result for $action:\n```\n$outText\n```\nNow answer the user's request clearly in their language using this real result."
+                    )
+                )
+                val followUp = container.aiClient.streamChat(
+                    provider = provider,
+                    modelId = modelId,
+                    apiKey = apiKey,
+                    history = workingHistory,
+                    systemPrompt = systemPrompt,
+                    onDelta = {}
+                )
+                if (followUp.fullText.isBlank()) return "$logBuilder\n\n```\n${outText.take(2000)}\n```"
+                currentReply = followUp.fullText
+                return@repeat
+            }
 
             val requestedServer = parsed.optString("server").trim().lowercase()
             val toolName = parsed.optString("tool").trim()
@@ -1103,6 +1196,17 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 folderEntries.take(60).forEach { f ->
                     appendLine("- ${f.displayName} (${f.mimeType}, ${AttachmentManager.formatSize(f.sizeBytes)})")
                 }
+            }
+            if (prefs.value.desktopBridgeUrl.isNotBlank() && getDesktopBridgeToken().isNotBlank()) {
+                val extReady = _desktopBridgeStatus.value?.extensionConnected == true
+                appendLine("\n### Connected PC Companion (AetherDeckAi Desktop 1.0.0-bata)")
+                appendLine("You can control the user's paired computer (same account). Browser Extension connected: $extReady.")
+                appendLine("To execute an action on the user's PC, emit ONE fenced block:")
+                appendLine("```desktop_call")
+                appendLine("{\"action\":\"search_files|read_file|write_file|open_url|open_app|browser\",\"arguments\":{}}")
+                appendLine("```")
+                appendLine("Actions: search_files({query}), read_file({path}), write_file({path,content}), open_url({url}), open_app({app:vscode|chrome|edge|notepad|explorer|terminal|calculator}), browser({action:read_page|list_tabs|open_tab|switch_tab|click|type|scroll|back|forward|reload, url?, selector?, text?, direction?, tabId?}).")
+                appendLine("Wait for the real result before replying.")
             }
             if (workspaceContext.isNotBlank()) {
                 appendLine("\n$workspaceContext")

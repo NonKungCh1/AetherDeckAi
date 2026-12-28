@@ -46,23 +46,23 @@ jobs:
       - name: Rename APK with version and compute SHA-256
         id: apk_meta
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk AetherDeckAi-2.2.0-bata.apk
-          SHA=$(sha256sum AetherDeckAi-2.2.0-bata.apk | awk '{print $1}')
+          cp app/build/outputs/apk/debug/app-debug.apk AetherDeckAi-2.3.0-bata.apk
+          SHA=$(sha256sum AetherDeckAi-2.3.0-bata.apk | awk '{print $1}')
           echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AetherDeckAi-2.2.0-bata-apk
-          path: AetherDeckAi-2.2.0-bata.apk
+          name: AetherDeckAi-2.3.0-bata-apk
+          path: AetherDeckAi-2.3.0-bata.apk
 
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.2.0-bata
-          name: AetherDeckAi 2.2.0-bata
+          tag_name: v2.3.0-bata
+          name: AetherDeckAi 2.3.0-bata
           prerelease: true
           body: |
-            AetherDeckAi 2.2.0-bata for Android
+            AetherDeckAi 2.3.0-bata for Android
             SHA-256: `${{ steps.apk_meta.outputs.sha256 }}`
-          files: AetherDeckAi-2.2.0-bata.apk
+          files: AetherDeckAi-2.3.0-bata.apk

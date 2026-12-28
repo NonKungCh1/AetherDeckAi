@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AetherDeckAi Desktop Companion • 1.0.0-bata</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-dot"></div>
+      <div>
+        <h1>AetherDeckAi Desktop <span class="badge">v1.0.0-bata</span></h1>
+        <p class="sub">เชื่อมบัญชีเดียวกับมือถือ • ค้นหาไฟล์ • เปิดโปรแกรม • เขียนโค้ด • ควบคุมเว็บ</p>
+      </div>
+    </div>
+    <div class="status-group">
+      <span id="extStatus" class="pill pill--off">Extension: Disconnected</span>
+      <button id="refreshBtn" class="btn btn--ghost" type="button">รีเฟรช</button>
+    </div>
+  </header>
+
+  <main class="grid">
+    <!-- Pairing & Account Card -->
+    <section class="card">
+      <h2>1. บัญชี &amp; การจับคู่มือถือ / ส่วนเสริม</h2>
+      <label class="field">
+        <span>อีเมลบัญชี Google เดียวกับมือถือ (เว้นว่างเพื่อรับทุกเครื่องที่มี Token)</span>
+        <input id="accountEmail" type="email" placeholder="example@gmail.com" />
+      </label>
+      <label class="field">
+        <span>โฟลเดอร์ Workspace บนคอม (แยกด้วยบรรทัดใหม่)</span>
+        <textarea id="workspaceRoots" rows="3"></textarea>
+      </label>
+      <div class="row">
+        <button id="saveAccountBtn" class="btn btn--primary" type="button">บันทึกการตั้งค่า</button>
+        <button id="rotateTokenBtn" class="btn btn--ghost" type="button">สุ่ม Token ใหม่</button>
+      </div>
+      <div class="kv">
+        <span>Pairing Token</span>
+        <div class="copy-row">
+          <code id="pairingToken">-</code>
+          <button id="copyTokenBtn" class="btn btn--xs" type="button">คัดลอก</button>
+        </div>
+      </div>
+      <div class="kv">
+        <span>URL สำหรับมือถือ (Wi-Fi เดียวกัน)</span>
+        <div id="lanUrls" class="url-list"></div>
+      </div>
+    </section>
+
+    <!-- File Search & Code Editor -->
+    <section class="card">
+      <h2>2. ค้นหาไฟล์ &amp; เขียนโค้ดในคอม</h2>
+      <div class="row">
+        <input id="fileQuery" type="text" placeholder="ค้นหาชื่อไฟล์ เช่น index.html, main.py" />
+        <button id="searchFilesBtn" class="btn btn--primary" type="button">ค้นหา</button>
+      </div>
+      <div id="fileResults" class="file-list"></div>
+      <label class="field">
+        <span>พาธไฟล์ (สร้างใหม่หรือแก้ไขภายใน Workspace)</span>
+        <input id="editorPath" type="text" placeholder="/path/to/workspace/hello.py" />
+      </label>
+      <textarea id="editorContent" rows="6" class="code" placeholder="// เนื้อหาโค้ด..."></textarea>
+      <div class="row">
+        <button id="saveFileBtn" class="btn btn--primary" type="button">บันทึกไฟล์</button>
+      </div>
+    </section>
+
+    <!-- Apps & Web Control -->
+    <section class="card">
+      <h2>3. เปิดโปรแกรม &amp; ควบคุมเว็บ (ผ่าน Extension)</h2>
+      <div class="row">
+        <input id="urlInput" type="url" placeholder="https://github.com" />
+        <button id="openUrlBtn" class="btn btn--primary" type="button">เปิดเว็บ</button>
+      </div>
+      <div class="chips" id="appButtons"></div>
+      <div class="row">
+        <button id="readPageBtn" class="btn btn--ghost" type="button">อ่านหน้าเว็บปัจจุบัน</button>
+        <button id="listTabsBtn" class="btn btn--ghost" type="button">ดูแท็บที่เปิด</button>
+        <button id="scrollDownBtn" class="btn btn--ghost" type="button">เลื่อนลง</button>
+      </div>
+      <pre id="browserResult" class="output">พร้อมรับคำสั่ง...</pre>
+    </section>
+
+    <!-- Audit Log -->
+    <section class="card">
+      <h2>4. บันทึกคำสั่งล่าสุด (Audit Log)</h2>
+      <div id="auditLogs" class="log-list"></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+  <script src="./app.js"></script>
+</body>
+</html>

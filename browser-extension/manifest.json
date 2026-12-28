@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "AetherDeckAi Browser Control",
+  "version": "1.0.0",
+  "version_name": "1.0.0-bata",
+  "description": "Connect Chrome/Edge to AetherDeckAi Desktop Companion (1.0.0-bata) so your paired AI can open, read, click, type, and scroll web pages.",
+  "permissions": ["tabs", "activeTab", "scripting", "storage", "alarms"],
+  "host_permissions": ["http://127.0.0.1:4789/*", "http://localhost:4789/*", "<all_urls>"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "AetherDeckAi Browser Control 1.0.0-bata"
+  }
+}

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -142,7 +143,11 @@ fun SettingsScreen(
     onCheckUpdates: () -> Unit = {},
     onDownloadAndInstallUpdate: (AppReleaseInfo, () -> Unit) -> Unit = { _, _ -> },
     onInstallDownloadedApk: (File, () -> Unit) -> Unit = { _, _ -> },
-    onOpenExternalUrl: (String) -> Unit = {}
+    onOpenExternalUrl: (String) -> Unit = {},
+    desktopBridgeStatus: com.example.data.remote.DesktopHealthStatus? = null,
+    hasDesktopBridgeToken: Boolean = false,
+    onSaveDesktopBridge: (String, String) -> Unit = { _, _ -> },
+    onTestDesktopBridge: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -396,10 +401,13 @@ fun SettingsScreen(
                             )
                         }
                         Text(
-                            text = if (prefs.authorizedFolderName.isNotBlank()) {
-                                "${strings.folderAccessActive} ${prefs.authorizedFolderName} ($authorizedFolderFileCount)"
-                            } else {
-                                strings.folderAccessEmpty
+                            text = when {
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager() ->
+                                    "เปิดสิทธิ์ไฟล์ทั้งเครื่องแล้ว (/storage/emulated/0)"
+                                prefs.authorizedFolderName.isNotBlank() ->
+                                    "${strings.folderAccessActive} ${prefs.authorizedFolderName} ($authorizedFolderFileCount)"
+                                else ->
+                                    "เลือกโฟลเดอร์ หรือเปิดสิทธิ์ทั้งเครื่อง (แก้ปัญหา Can't use this folder)"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -408,14 +416,40 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Button(
-                                onClick = { folderTreeLauncher.launch(null) },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("settings_grant_folder_button")
-                            ) {
-                                Text(strings.grantFolderAccess, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                val allGranted = Environment.isExternalStorageManager()
+                                Button(
+                                    onClick = {
+                                        val ok = runCatching {
+                                            context.startActivity(
+                                                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                                                    data = Uri.parse("package:${context.packageName}")
+                                                }
+                                            )
+                                        }.isSuccess
+                                        if (!ok) {
+                                            runCatching {
+                                                context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_all_files_access_button")
+                                ) {
+                                    Text(if (allGranted) "ไฟล์ทั้งเครื่อง ✓" else "อนุญาตทั้งเครื่อง", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            } else {
+                                Button(
+                                    onClick = { folderTreeLauncher.launch(null) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_grant_folder_button")
+                                ) {
+                                    Text(strings.grantFolderAccess, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                             if (prefs.authorizedFolderUri.isNotBlank()) {
                                 OutlinedButton(
@@ -425,6 +459,93 @@ fun SettingsScreen(
                                 ) {
                                     Text(strings.revokeFolderAccess, maxLines = 1)
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1.55 AetherDeckAi PC Companion (1.0.0-bata) Bridge Card
+            item(key = "desktop_companion_card") {
+                var pcUrl by remember(prefs.desktopBridgeUrl) { mutableStateOf(prefs.desktopBridgeUrl) }
+                var pcToken by remember { mutableStateOf("") }
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(
+                        1.dp,
+                        if (desktopBridgeStatus?.ok == true) TerminalEmerald.copy(alpha = 0.5f)
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.Computer,
+                                contentDescription = "PC Companion",
+                                tint = if (desktopBridgeStatus?.ok == true) TerminalEmerald else SkyCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "PC Companion (v1.0.0-bata)",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                modifier = Modifier.weight(1f)
+                            )
+                            StatusPill(
+                                text = when {
+                                    desktopBridgeStatus?.ok == true && desktopBridgeStatus.extensionConnected -> "PC + Web พร้อม"
+                                    desktopBridgeStatus?.ok == true -> "PC พร้อม"
+                                    else -> "ยังไม่เชื่อม"
+                                },
+                                dotColor = if (desktopBridgeStatus?.ok == true) TerminalEmerald else AmberWarning
+                            )
+                        }
+                        Text(
+                            text = "ใช้บัญชีเดียวกันเพื่อค้นหาไฟล์ในคอม เปิดโปรแกรม เขียนโค้ด และควบคุมเว็บผ่านส่วนเสริม Chrome/Edge",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = pcUrl,
+                            onValueChange = { pcUrl = it },
+                            label = { Text("URL ของคอม (เช่น http://192.168.1.10:4789)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("pc_bridge_url_input")
+                        )
+                        OutlinedTextField(
+                            value = pcToken,
+                            onValueChange = { pcToken = it },
+                            label = { Text(if (hasDesktopBridgeToken) "Pairing Token (บันทึกแล้ว — ใส่ใหม่เพื่อเปลี่ยน)" else "Pairing Token (ad_...)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("pc_bridge_token_input")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    onSaveDesktopBridge(pcUrl, pcToken)
+                                    pcToken = ""
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).testTag("pc_bridge_save_button")
+                            ) {
+                                Text("บันทึก & เชื่อมต่อ", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onTestDesktopBridge,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("pc_bridge_test_button")
+                            ) {
+                                Text("ทดสอบ", maxLines = 1)
                             }
                         }
                     }
@@ -982,6 +1103,29 @@ internal fun ProviderEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (type == "ollama") {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            "Emulator (10.0.2.2)" to "http://10.0.2.2:11434",
+                            "Local/Termux (127.0.0.1)" to "http://127.0.0.1:11434",
+                            "Wi-Fi LAN (192.168.1.x)" to "http://192.168.1.10:11434"
+                        ).forEach { (chipLabel, chipUrl) ->
+                            FilterChip(
+                                selected = baseUrl.trim().equals(chipUrl, ignoreCase = true),
+                                onClick = { baseUrl = chipUrl },
+                                label = { Text(chipLabel, maxLines = 1) }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "หมายเหตุ: ตั้ง OLLAMA_HOST=0.0.0.0 บนคอมก่อนเชื่อม (อย่าใช้ 100.2.2 — ที่ถูกคือ 10.0.2.2 สำหรับ Emulator หรือ IP LAN สำหรับมือถือจริง)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (type != "ollama") {
                     OutlinedTextField(
                         value = apiKey,

@@ -5,12 +5,15 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.util.UUID
 import java.util.zip.ZipInputStream
@@ -59,7 +62,16 @@ class AttachmentManager(private val context: Context) {
         }
     }
 
+    fun hasAllFilesAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            false
+        }
+    }
+
     fun getFolderDisplayName(treeUriString: String): String {
+        if (hasAllFilesAccess() && treeUriString.isBlank()) return "ทั้งเครื่อง (/storage/emulated/0)"
         if (treeUriString.isBlank()) return ""
         return runCatching {
             val uri = Uri.parse(treeUriString)
@@ -67,6 +79,39 @@ class AttachmentManager(private val context: Context) {
             val lastPart = docId.substringAfterLast(':').substringAfterLast('/')
             lastPart.ifBlank { docId }
         }.getOrDefault("Folder")
+    }
+
+    private fun listAllDeviceFiles(maxFiles: Int = 120): List<FolderFileEntry> {
+        if (!hasAllFilesAccess()) return emptyList()
+        val root = runCatching { Environment.getExternalStorageDirectory() }.getOrNull() ?: return emptyList()
+        val skipDirs = setOf("Android", ".thumbnails", ".cache", ".git", "node_modules", "build", ".gradle")
+        val results = mutableListOf<FolderFileEntry>()
+        val queue = ArrayDeque<Pair<File, Int>>()
+        queue.add(root to 0)
+        while (queue.isNotEmpty() && results.size < maxFiles) {
+            val (dir, depth) = queue.removeFirst()
+            if (depth > 3) continue
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: continue
+            for (child in children) {
+                if (results.size >= maxFiles) break
+                val name = child.name
+                if (name.startsWith(".")) continue
+                if (child.isDirectory) {
+                    if (name !in skipDirs && depth < 3) queue.add(child to (depth + 1))
+                } else if (child.isFile && child.canRead()) {
+                    val mime = guessMimeFromName(name)
+                    results.add(
+                        FolderFileEntry(
+                            uriString = Uri.fromFile(child).toString(),
+                            displayName = name,
+                            mimeType = mime,
+                            sizeBytes = child.length()
+                        )
+                    )
+                }
+            }
+        }
+        return results
     }
 
     suspend fun loadAttachment(
@@ -259,8 +304,11 @@ class AttachmentManager(private val context: Context) {
         treeUriString: String,
         userPrompt: String
     ): Pair<List<FolderFileEntry>, List<ChatAttachment>> = withContext(Dispatchers.IO) {
-        if (treeUriString.isBlank()) return@withContext emptyList<FolderFileEntry>() to emptyList()
-        val entries = listAuthorizedFolderFiles(treeUriString, maxFiles = 100)
+        val entries = when {
+            hasAllFilesAccess() -> listAllDeviceFiles(maxFiles = 120)
+            treeUriString.isNotBlank() -> listAuthorizedFolderFiles(treeUriString, maxFiles = 100)
+            else -> return@withContext emptyList<FolderFileEntry>() to emptyList()
+        }
         if (entries.isEmpty()) return@withContext entries to emptyList()
 
         val lowerPrompt = userPrompt.lowercase()

@@ -112,5 +112,6 @@ class SecureKeyVault(context: Context) {
         fun providerSlot(providerId: String) = "provider_key_$providerId"
         fun mcpSlot(serverId: String) = "mcp_token_$serverId"
         const val REMOTE_LINUX_TOKEN = "remote_linux_bearer_token"
+        const val DESKTOP_BRIDGE_TOKEN = "desktop_bridge_pairing_token"
     }
 }

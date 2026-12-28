@@ -1,0 +1,32 @@
+body {
+  width: 280px;
+  margin: 0;
+  padding: 14px;
+  background: #080d14;
+  color: #eef3f8;
+  font-family: system-ui, -apple-system, sans-serif;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.head { display: flex; justify-content: space-between; align-items: center; }
+.ver {
+  font-size: 11px; padding: 2px 7px; border-radius: 999px;
+  background: rgba(16,185,129,.16); color: #10b981;
+  border: 1px solid rgba(16,185,129,.4);
+}
+.status {
+  padding: 6px 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
+  background: #111a26; border: 1px solid #223044; color: #38bdf8;
+}
+label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: #90a2b7; }
+input[type="url"], input[type="password"] {
+  background: #0f1620; color: #eef3f8; border: 1px solid #223044;
+  border-radius: 8px; padding: 7px 9px; font-size: 12px;
+}
+.toggle { flex-direction: row; align-items: center; gap: 8px; font-size: 12px; color: #eef3f8; }
+button {
+  background: #38bdf8; color: #051018; border: none; border-radius: 9px;
+  padding: 9px; font-weight: 700; cursor: pointer;
+}
+.hint { margin: 0; font-size: 10px; color: #6f8297; }

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <title>AetherDeckAi Extension</title>
+  <link rel="stylesheet" href="./popup.css" />
+</head>
+<body>
+  <div class="head">
+    <strong>AetherDeckAi Web Control</strong>
+    <span class="ver">1.0.0-bata</span>
+  </div>
+  <div id="status" class="status">Checking...</div>
+  <label>
+    <span>Desktop Bridge URL</span>
+    <input id="bridgeUrl" type="url" value="http://127.0.0.1:4789" />
+  </label>
+  <label>
+    <span>Pairing Token</span>
+    <input id="pairingToken" type="password" placeholder="ad_..." />
+  </label>
+  <label class="toggle">
+    <input id="enabled" type="checkbox" checked />
+    <span>อนุญาตให้ AI ควบคุมแท็บเว็บนี้</span>
+  </label>
+  <button id="saveBtn" type="button">บันทึก &amp; เชื่อมต่อ</button>
+  <p class="hint">คัดลอก Pairing Token จากหน้าแดชบอร์ด AetherDeckAi Desktop (1.0.0-bata)</p>
+  <script src="./popup.js"></script>
+</body>
+</html>

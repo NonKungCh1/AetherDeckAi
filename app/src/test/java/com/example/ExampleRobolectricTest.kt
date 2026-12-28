@@ -117,12 +117,12 @@ class ExampleRobolectricTest {
     @Test
     fun `update manager compares beta and release versions accurately`() {
         val manager = com.example.data.remote.AppUpdateManager
-        assertEquals(0, manager.compareVersions("2.2.0-bata", "v2.2.0-bata"))
-        assertTrue(manager.compareVersions("2.2.0-bata", "2.2.0") > 0)
-        assertTrue(manager.compareVersions("2.2.0-bata", "2.2.1-bata") > 0)
-        assertTrue(manager.compareVersions("2.2.0-bata", "2.3.0-bata") > 0)
-        assertTrue(manager.compareVersions("2.2.0-bata", "2.1.0-bata") < 0)
-        assertEquals("2.2.0-bata", BuildConfig.VERSION_NAME)
+        assertEquals(0, manager.compareVersions("2.3.0-bata", "v2.3.0-bata"))
+        assertTrue(manager.compareVersions("2.3.0-bata", "2.3.0") > 0)
+        assertTrue(manager.compareVersions("2.3.0-bata", "2.3.1-bata") > 0)
+        assertTrue(manager.compareVersions("2.3.0-bata", "2.4.0-bata") > 0)
+        assertTrue(manager.compareVersions("2.3.0-bata", "2.2.0-bata") < 0)
+        assertEquals("2.3.0-bata", BuildConfig.VERSION_NAME)
     }
 
     @Test
@@ -133,5 +133,13 @@ class ExampleRobolectricTest {
         assertEquals(now + 90_000L, tracker.parseResetToEpochMs("1m30s", now))
         assertEquals(now + 3_600_000L, tracker.parseResetToEpochMs("1h", now))
         assertEquals(now + 500L, tracker.parseResetToEpochMs("500ms", now))
+    }
+
+    @Test
+    fun `ollama normalizer fixes common 100_2_2 typo and missing scheme`() {
+        val client = com.example.data.remote.AiClient()
+        assertEquals("http://10.0.2.2:11434", client.normalizeOllamaBaseUrl("100.2.2:11434"))
+        assertEquals("http://10.0.2.2:11434", client.normalizeOllamaBaseUrl("http://100.2.2:11434/api/tags"))
+        assertEquals("http://192.168.1.50:11434", client.normalizeOllamaBaseUrl("192.168.1.50:11434/"))
     }
 }

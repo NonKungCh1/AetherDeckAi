@@ -528,7 +528,7 @@ object ThaiStrings : OmniStrings {
     override val themeLight = "โหมดสว่าง"
     override val themeSystem = "ตามระบบ"
     override val aboutDesc = "แอปแชท AI แบบ Multi-Provider BYOK พร้อม MCP, ระบบสกิล, Linux Workspace และโหมดออฟไลน์ในเครื่อง"
-    override val versionLabel = "เวอร์ชัน 2.2.0-bata"
+    override val versionLabel = "เวอร์ชัน 2.3.0-bata"
     override val securitySummaryTitle = "ความปลอดภัยและข้อมูลส่วนตัว"
     override val securitySummaryBody = "API Keys และ Token ทั้งหมดถูกเข้ารหัสด้วย Android Keystore บนเครื่องเท่านั้น และหน้าต่าง Preview ปิดการเข้าถึงไฟล์ระบบและสคริปต์ภายนอก"
 
@@ -856,7 +856,7 @@ object EnglishStrings : OmniStrings {
     override val themeLight = "Light"
     override val themeSystem = "System"
     override val aboutDesc = "Multi-provider BYOK AI chat studio featuring MCP connections, installable skills, Linux Workspace, and offline-first storage."
-    override val versionLabel = "Version 2.2.0-bata"
+    override val versionLabel = "Version 2.3.0-bata"
     override val securitySummaryTitle = "Privacy & Safeguards"
     override val securitySummaryBody = "All API keys and tokens are encrypted with Android Keystore on-device only. HTML Preview runs sandboxed with file and script restrictions."
 

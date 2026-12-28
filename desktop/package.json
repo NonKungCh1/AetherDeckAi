@@ -1,0 +1,15 @@
+{
+  "name": "aetherdeckai-desktop",
+  "version": "1.0.0-bata",
+  "description": "AetherDeckAi Desktop Companion (1.0.0-bata) — Local PC bridge for files, apps, code editing, and browser control paired with the same Google account.",
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "author": "NonKungCh",
+  "license": "MIT"
+}
