@@ -162,12 +162,13 @@ sealed interface MessageSegment {
     data class CodeBlock(val language: String, val code: String) : MessageSegment
 }
 
+private val MARKDOWN_CODE_FENCE_REGEX = Regex("```([a-zA-Z0-9_+-]*)\\s*\\n([\\s\\S]*?)(```|$)")
+
 fun parseMarkdownSegments(raw: String): List<MessageSegment> {
     if (!raw.contains("```")) return listOf(MessageSegment.TextBlock(raw))
     val result = mutableListOf<MessageSegment>()
-    val regex = Regex("```([a-zA-Z0-9_+-]*)\\s*\\n([\\s\\S]*?)(```|$)")
     var lastIndex = 0
-    for (match in regex.findAll(raw)) {
+    for (match in MARKDOWN_CODE_FENCE_REGEX.findAll(raw)) {
         if (match.range.first > lastIndex) {
             val before = raw.substring(lastIndex, match.range.first).trim()
             if (before.isNotEmpty()) result.add(MessageSegment.TextBlock(before))

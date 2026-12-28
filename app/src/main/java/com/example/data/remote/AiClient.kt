@@ -56,16 +56,26 @@ class AiClient {
             return@withContext AiStreamResult("", "Invalid provider URL (must start with http:// or https://)")
         }
         val cleanKey = apiKey.orEmpty().trim()
-        return@withContext try {
+        val inputChars = systemPrompt.length + history.sumOf { it.content.length } +
+            attachments.sumOf { it.textContent?.length ?: 0 }
+        val result = try {
             when (provider.providerType) {
-                "anthropic" -> callAnthropic(base, modelId, cleanKey, history, systemPrompt, attachments, onDelta)
-                "gemini" -> callGemini(normalizeGeminiBaseUrl(base), modelId, cleanKey, history, systemPrompt, attachments, onDelta)
-                "ollama" -> callOllama(base, modelId, history, systemPrompt, attachments, onDelta)
-                else -> callOpenAiCompatible(base, modelId, cleanKey, history, systemPrompt, attachments, onDelta)
+                "anthropic" -> callAnthropic(provider.id, base, modelId, cleanKey, history, systemPrompt, attachments, onDelta)
+                "gemini" -> callGemini(provider.id, normalizeGeminiBaseUrl(base), modelId, cleanKey, history, systemPrompt, attachments, onDelta)
+                "ollama" -> callOllama(provider.id, base, modelId, history, systemPrompt, attachments, onDelta)
+                else -> callOpenAiCompatible(provider.id, base, modelId, cleanKey, history, systemPrompt, attachments, onDelta)
             }
         } catch (e: Exception) {
             AiStreamResult("", e.localizedMessage ?: "Network request failed")
         }
+        ProviderQuotaTracker.recordUsageEstimate(
+            providerId = provider.id,
+            modelId = result.resolvedModelId ?: modelId,
+            inputChars = inputChars,
+            outputChars = result.fullText.length,
+            isError = result.errorMessage != null && result.fullText.isBlank()
+        )
+        return@withContext result
     }
 
     suspend fun testConnection(
@@ -108,10 +118,13 @@ class AiClient {
             }
             httpClient.newCall(request).execute().use { resp ->
                 if (resp.isSuccessful) {
+                    ProviderQuotaTracker.recordResponse(provider.id, provider.defaultModel, resp.code, resp.headers)
                     Result.success("OK (${resp.code})")
                 } else {
                     val errBody = resp.body?.string().orEmpty().take(300)
-                    Result.failure(RuntimeException("HTTP ${resp.code}: ${parseError(errBody, resp.message)}"))
+                    val parsedMsg = parseError(errBody, resp.message)
+                    ProviderQuotaTracker.recordResponse(provider.id, provider.defaultModel, resp.code, resp.headers, parsedMsg)
+                    Result.failure(RuntimeException("HTTP ${resp.code}: $parsedMsg"))
                 }
             }
         } catch (e: Exception) {
@@ -312,6 +325,7 @@ class AiClient {
     }
 
     private fun callOpenAiCompatible(
+        providerId: String,
         base: String,
         modelId: String,
         apiKey: String,
@@ -376,8 +390,11 @@ class AiClient {
         httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
                 val errBody = resp.body?.string().orEmpty().take(300)
-                return AiStreamResult("", "HTTP ${resp.code}: ${parseError(errBody, resp.message)}")
+                val errMsg = parseError(errBody, resp.message)
+                ProviderQuotaTracker.recordResponse(providerId, modelId, resp.code, resp.headers, errMsg)
+                return AiStreamResult("", "HTTP ${resp.code}: $errMsg")
             }
+            ProviderQuotaTracker.recordResponse(providerId, modelId, resp.code, resp.headers)
             val body = resp.body ?: return AiStreamResult("", "Empty response body")
             BufferedReader(InputStreamReader(body.byteStream())).use { reader ->
                 while (true) {
@@ -406,6 +423,7 @@ class AiClient {
     }
 
     private fun callAnthropic(
+        providerId: String,
         base: String,
         modelId: String,
         apiKey: String,
@@ -464,8 +482,11 @@ class AiClient {
         httpClient.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                return AiStreamResult("", "HTTP ${resp.code}: ${parseError(raw, resp.message)}")
+                val errMsg = parseError(raw, resp.message)
+                ProviderQuotaTracker.recordResponse(providerId, modelId, resp.code, resp.headers, errMsg)
+                return AiStreamResult("", "HTTP ${resp.code}: $errMsg")
             }
+            ProviderQuotaTracker.recordResponse(providerId, modelId, resp.code, resp.headers)
             val contentArr = JSONObject(raw).optJSONArray("content") ?: JSONArray()
             val sb = StringBuilder()
             for (i in 0 until contentArr.length()) {
@@ -481,6 +502,7 @@ class AiClient {
     }
 
     private suspend fun callGemini(
+        providerId: String,
         base: String,
         modelId: String,
         apiKey: String,
@@ -530,7 +552,7 @@ class AiClient {
             }
         }
         val cleanModel = modelId.removePrefix("models/").trim().ifBlank { "gemini-flash-latest" }
-        val firstAttempt = executeGeminiGenerate(base, cleanModel, apiKey, payload)
+        val firstAttempt = executeGeminiGenerate(providerId, base, cleanModel, apiKey, payload)
         if (firstAttempt.errorCode != 404) {
             if (firstAttempt.text.isNotEmpty()) onDelta(firstAttempt.text)
             return AiStreamResult(firstAttempt.text, firstAttempt.errorMessage)
@@ -541,7 +563,7 @@ class AiClient {
         val fallbackModel = liveModels.firstOrNull { it != cleanModel }
             ?: return AiStreamResult("", firstAttempt.errorMessage)
 
-        val retryAttempt = executeGeminiGenerate(base, fallbackModel, apiKey, payload)
+        val retryAttempt = executeGeminiGenerate(providerId, base, fallbackModel, apiKey, payload)
         if (retryAttempt.text.isNotEmpty()) onDelta(retryAttempt.text)
         return AiStreamResult(
             fullText = retryAttempt.text,
@@ -557,6 +579,7 @@ class AiClient {
     )
 
     private fun executeGeminiGenerate(
+        providerId: String,
         base: String,
         cleanModel: String,
         apiKey: String,
@@ -572,12 +595,15 @@ class AiClient {
         httpClient.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
+                val errMsg = parseError(raw, resp.message)
+                ProviderQuotaTracker.recordResponse(providerId, cleanModel, resp.code, resp.headers, errMsg)
                 return GeminiCallOutcome(
                     text = "",
-                    errorMessage = "HTTP ${resp.code}: ${parseError(raw, resp.message)}",
+                    errorMessage = "HTTP ${resp.code}: $errMsg",
                     errorCode = resp.code
                 )
             }
+            ProviderQuotaTracker.recordResponse(providerId, cleanModel, resp.code, resp.headers)
             val json = JSONObject(raw)
             val parts = json.optJSONArray("candidates")
                 ?.optJSONObject(0)
@@ -604,6 +630,7 @@ class AiClient {
     }
 
     private fun callOllama(
+        providerId: String,
         base: String,
         modelId: String,
         history: List<MessageEntity>,
@@ -652,8 +679,11 @@ class AiClient {
         httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
                 val errBody = resp.body?.string().orEmpty().take(300)
-                return AiStreamResult("", "HTTP ${resp.code}: ${parseError(errBody, resp.message)}")
+                val errMsg = parseError(errBody, resp.message)
+                ProviderQuotaTracker.recordResponse(providerId, modelId, resp.code, resp.headers, errMsg)
+                return AiStreamResult("", "HTTP ${resp.code}: $errMsg")
             }
+            ProviderQuotaTracker.recordResponse(providerId, modelId, resp.code, resp.headers)
             val body = resp.body ?: return AiStreamResult("", "Empty response from Ollama")
             BufferedReader(InputStreamReader(body.byteStream())).use { reader ->
                 while (true) {

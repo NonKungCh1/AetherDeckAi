@@ -238,7 +238,10 @@ fun LinuxWorkspaceScreen(
                     // Realistic Computer Terminal Window
                     val listState = rememberLazyListState()
                     LaunchedEffect(logs.size) {
-                        if (logs.isNotEmpty()) listState.animateScrollToItem(logs.lastIndex)
+                        if (logs.isNotEmpty()) {
+                            if (logs.size > 20) listState.scrollToItem(logs.lastIndex)
+                            else listState.animateScrollToItem(logs.lastIndex)
+                        }
                     }
 
                     Surface(

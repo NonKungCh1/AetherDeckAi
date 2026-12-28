@@ -22,6 +22,8 @@ import com.example.data.remote.AppUpdateManager
 import com.example.data.remote.ImportedSkillDraft
 import com.example.data.remote.McpClient
 import com.example.data.remote.McpDiscoverResult
+import com.example.data.remote.ProviderQuotaState
+import com.example.data.remote.ProviderQuotaTracker
 import com.example.data.remote.UpdateCheckResult
 import com.example.data.remote.VirtualFile
 import com.example.di.AppContainer
@@ -124,6 +126,28 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _mcpTestStatus = MutableStateFlow<Map<String, TestStatus>>(emptyMap())
     val mcpTestStatus: StateFlow<Map<String, TestStatus>> = _mcpTestStatus.asStateFlow()
+
+    val providerQuotas: StateFlow<Map<String, ProviderQuotaState>> = ProviderQuotaTracker.states
+
+    fun refreshProviderBalance(provider: ProviderConfigEntity) {
+        viewModelScope.launch {
+            val key = container.keyVault.getSecret(SecureKeyVault.providerSlot(provider.id))
+            ProviderQuotaTracker.refreshLiveBalance(provider, key)
+        }
+    }
+
+    fun refreshAllProviderBalances() {
+        viewModelScope.launch {
+            providers.value
+                .filter { it.providerType != "ollama" && ProviderQuotaTracker.supportsLiveBalance(it) && hasKeyForProvider(it) }
+                .forEach { p ->
+                    launch {
+                        val key = container.keyVault.getSecret(SecureKeyVault.providerSlot(p.id))
+                        ProviderQuotaTracker.refreshLiveBalance(p, key)
+                    }
+                }
+        }
+    }
 
     private val _currentUser = MutableStateFlow<FirebaseUser?>(
         runCatching { Firebase.auth.currentUser }.getOrNull()
@@ -474,24 +498,39 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     userPrompt = prompt
                 )
 
-                val result = container.aiClient.streamChat(
-                    provider = provider,
-                    modelId = modelId,
-                    apiKey = apiKey,
-                    history = history,
-                    systemPrompt = systemPrompt,
-                    attachments = combinedAttachments,
-                    onDelta = { partial ->
-                        viewModelScope.launch {
+                val latestPartialRef = java.util.concurrent.atomic.AtomicReference<String?>(null)
+                val flusherJob = viewModelScope.launch {
+                    var flushedLen = 0
+                    while (true) {
+                        kotlinx.coroutines.delay(90L)
+                        val pending = latestPartialRef.getAndSet(null)
+                        if (pending != null && pending.length > flushedLen) {
                             writeMutex.withLock {
-                                if (partial.length >= lastWrittenLength) {
-                                    lastWrittenLength = partial.length
-                                    container.database.messageDao().updateContent(assistantMsgId, partial)
+                                if (pending.length >= lastWrittenLength) {
+                                    lastWrittenLength = pending.length
+                                    flushedLen = pending.length
+                                    container.database.messageDao().updateContent(assistantMsgId, pending)
                                 }
                             }
                         }
                     }
-                )
+                }
+
+                val result = try {
+                    container.aiClient.streamChat(
+                        provider = provider,
+                        modelId = modelId,
+                        apiKey = apiKey,
+                        history = history,
+                        systemPrompt = systemPrompt,
+                        attachments = combinedAttachments,
+                        onDelta = { partial ->
+                            latestPartialRef.set(partial)
+                        }
+                    )
+                } finally {
+                    flusherJob.cancel()
+                }
 
                 val effectiveModel = result.resolvedModelId ?: modelId
                 if (result.resolvedModelId != null) {

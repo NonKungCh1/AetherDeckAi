@@ -30,6 +30,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -152,6 +153,11 @@ internal fun McpCatalogControls(
                 .testTag("mcp_catalog_search")
         )
 
+        val categoryCounts = remember {
+            McpCatalog.browseCategories.associateWith { cat ->
+                McpCatalog.items.count { it.category == cat }
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -171,7 +177,7 @@ internal fun McpCatalogControls(
                 modifier = Modifier.testTag("mcp_cat_all")
             )
             McpCatalog.browseCategories.forEach { cat ->
-                val count = McpCatalog.items.count { it.category == cat }
+                val count = categoryCounts[cat] ?: 0
                 FilterChip(
                     selected = selectedCategory == cat,
                     onClick = { onSelectCategory(if (selectedCategory == cat) null else cat) },
@@ -302,15 +308,15 @@ internal fun LazyListScope.addCategorizedCatalogItems(
         return
     }
 
+    val byPreset = installedServers.associateBy { it.presetType.lowercase() }
+    val byName = installedServers.associateBy { it.name.lowercase() }
     grouped.forEach { (category, list) ->
-        item(key = "catalog_header_${category.id}") {
+        item(key = "catalog_header_${category.id}", contentType = "catalog_header") {
             McpCategoryHeader(category = category, count = list.size, isThai = isThai)
         }
-        items(list, key = { "catalog_${it.id}" }) { catalogItem ->
-            val existing = installedServers.firstOrNull {
-                it.presetType.equals(catalogItem.presetType, ignoreCase = true) ||
-                    it.name.equals(catalogItem.name, ignoreCase = true)
-            }
+        items(list, key = { "catalog_${it.id}" }, contentType = { "catalog_row" }) { catalogItem ->
+            val existing = byPreset[catalogItem.presetType.lowercase()]
+                ?: byName[catalogItem.name.lowercase()]
             McpCatalogItemRow(
                 item = catalogItem,
                 isAdded = existing != null,

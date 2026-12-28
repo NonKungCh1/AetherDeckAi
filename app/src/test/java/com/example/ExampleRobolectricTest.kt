@@ -117,11 +117,21 @@ class ExampleRobolectricTest {
     @Test
     fun `update manager compares beta and release versions accurately`() {
         val manager = com.example.data.remote.AppUpdateManager
-        assertEquals(0, manager.compareVersions("2.1.0-bata", "v2.1.0-bata"))
-        assertTrue(manager.compareVersions("2.1.0-bata", "2.1.0") > 0)
-        assertTrue(manager.compareVersions("2.1.0-bata", "2.1.1-bata") > 0)
-        assertTrue(manager.compareVersions("2.1.0-bata", "2.2.0-bata") > 0)
-        assertTrue(manager.compareVersions("2.1.0-bata", "2.0.0-bata") < 0)
-        assertEquals("2.1.0-bata", BuildConfig.VERSION_NAME)
+        assertEquals(0, manager.compareVersions("2.2.0-bata", "v2.2.0-bata"))
+        assertTrue(manager.compareVersions("2.2.0-bata", "2.2.0") > 0)
+        assertTrue(manager.compareVersions("2.2.0-bata", "2.2.1-bata") > 0)
+        assertTrue(manager.compareVersions("2.2.0-bata", "2.3.0-bata") > 0)
+        assertTrue(manager.compareVersions("2.2.0-bata", "2.1.0-bata") < 0)
+        assertEquals("2.2.0-bata", BuildConfig.VERSION_NAME)
+    }
+
+    @Test
+    fun `quota tracker parses retry-after and duration reset headers`() {
+        val tracker = com.example.data.remote.ProviderQuotaTracker
+        val now = 1_700_000_000_000L
+        assertEquals(now + 45_000L, tracker.parseResetToEpochMs("45", now))
+        assertEquals(now + 90_000L, tracker.parseResetToEpochMs("1m30s", now))
+        assertEquals(now + 3_600_000L, tracker.parseResetToEpochMs("1h", now))
+        assertEquals(now + 500L, tracker.parseResetToEpochMs("500ms", now))
     }
 }

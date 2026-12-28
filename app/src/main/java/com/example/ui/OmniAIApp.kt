@@ -123,6 +123,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val isRunningLinux by viewModel.isRunningLinux.collectAsStateWithLifecycle()
     val providerTestStatus by viewModel.providerTestStatus.collectAsStateWithLifecycle()
+    val providerQuotas by viewModel.providerQuotas.collectAsStateWithLifecycle()
     val mcpTestStatus by viewModel.mcpTestStatus.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
@@ -561,7 +562,11 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                             viewModel.setAuthorizedFolder(uri, strings.folderGrantedMsg)
                                         },
                                         onSaveModelGroup = viewModel::saveModelGroup,
-                                        onDeleteModelGroup = viewModel::deleteModelGroup
+                                        onDeleteModelGroup = viewModel::deleteModelGroup,
+                                        providerQuotas = providerQuotas,
+                                        onRefreshProviderBalance = viewModel::refreshProviderBalance,
+                                        onRefreshAllBalances = viewModel::refreshAllProviderBalances,
+                                        onOpenBillingUrl = viewModel::openExternalUrl
                                     )
 
                                     OmniDestination.TOOLS -> ExtensionsScreen(

@@ -36,6 +36,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.ArrowUpward
@@ -117,6 +118,8 @@ import com.example.data.local.OmniPrefs
 import com.example.data.local.ProviderConfigEntity
 import com.example.data.local.SkillEntity
 import com.example.data.remote.McpClient
+import com.example.data.remote.ProviderQuotaState
+import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.ui.components.MarkdownMessageBody
 import com.example.ui.components.OmniLogoAvatar
@@ -164,9 +167,14 @@ fun ChatScreen(
     onRemoveAttachment: (String) -> Unit = {},
     onGrantFolderAccess: (Uri) -> Unit = {},
     onSaveModelGroup: (String?, String, List<ModelGroupMember>, Int) -> Unit = { _, _, _, _ -> },
-    onDeleteModelGroup: (String) -> Unit = {}
+    onDeleteModelGroup: (String) -> Unit = {},
+    providerQuotas: Map<String, ProviderQuotaState> = emptyMap(),
+    onRefreshProviderBalance: (ProviderConfigEntity) -> Unit = {},
+    onRefreshAllBalances: () -> Unit = {},
+    onOpenBillingUrl: (String) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
+    val isThai = LocalAppLanguage.current.name == "TH"
     val isDark = when (prefs.themeMode) {
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
@@ -174,6 +182,7 @@ fun ChatScreen(
     }
 
     var showModelMenu by remember { mutableStateOf(false) }
+    var showCreditsSheet by remember { mutableStateOf(false) }
     var showModeMenu by remember { mutableStateOf(false) }
     var showContextMenu by remember { mutableStateOf(false) }
     var showPlusMenu by remember { mutableStateOf(false) }
@@ -212,24 +221,41 @@ fun ChatScreen(
         providers.filter { it.providerType != "ollama" && !hasKeyForProvider(it) }
     }
     val isGroupSelected = prefs.selectedProviderId == ModelGroup.GROUP_PROVIDER_ID
-    val selectedGroup = if (isGroupSelected) {
-        prefs.modelGroups.firstOrNull { it.id == prefs.selectedModelId }
-    } else null
-    val selectedProvider = if (!isGroupSelected) {
-        providers.firstOrNull { it.id == prefs.selectedProviderId }
-            ?: readyProviders.firstOrNull()
-            ?: providers.firstOrNull()
-    } else null
+    val selectedGroup = remember(isGroupSelected, prefs.modelGroups, prefs.selectedModelId) {
+        if (isGroupSelected) prefs.modelGroups.firstOrNull { it.id == prefs.selectedModelId } else null
+    }
+    val selectedProvider = remember(isGroupSelected, providers, prefs.selectedProviderId, readyProviders) {
+        if (!isGroupSelected) {
+            providers.firstOrNull { it.id == prefs.selectedProviderId }
+                ?: readyProviders.firstOrNull()
+                ?: providers.firstOrNull()
+        } else null
+    }
     val selectedModel = if (selectedGroup != null) selectedGroup.name
     else prefs.selectedModelId.ifBlank { selectedProvider?.defaultModel.orEmpty() }
-    val activeSkillsCount = skills.count { it.isInstalled && it.isEnabled }
-    val activeMcpCount = mcpServers.count { it.isEnabled }
+    val activeSkillsCount = remember(skills) { skills.count { it.isInstalled && it.isEnabled } }
+    val activeMcpCount = remember(mcpServers) { mcpServers.count { it.isEnabled } }
     val isLocalProvider = selectedProvider?.providerType == "ollama"
 
+    val activeQuota = selectedProvider?.let { providerQuotas[it.id] }
+    val hasQuotaAlert = activeQuota?.isQuotaExhausted == true ||
+        activeQuota?.isRateLimited == true ||
+        activeQuota?.balance?.isAvailable == false
+
     val listState = rememberLazyListState()
-    LaunchedEffect(messages.size, messages.lastOrNull()?.content?.length) {
+    // Animate smoothly only when message count changes (new turn), not on every streamed chunk
+    LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+    // Lightweight instant snap during streaming only if user is already following the bottom
+    LaunchedEffect(isStreaming, messages.lastOrNull()?.content?.length) {
+        if (isStreaming && messages.isNotEmpty()) {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            if (lastVisible >= messages.lastIndex - 1) {
+                listState.scrollToItem(messages.lastIndex)
+            }
         }
     }
 
@@ -321,22 +347,43 @@ fun ChatScreen(
                                 )
                             }
                         }
-                    } else {
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isDark) Color(0xFF141921).copy(alpha = 0.9f) else Color.White,
-                            border = BorderStroke(1.dp, cardBorder),
-                            modifier = Modifier.size(48.dp)
-                        ) {
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isDark) Color(0xFF141921).copy(alpha = 0.9f) else Color.White,
+                        border = BorderStroke(
+                            1.dp,
+                            if (hasQuotaAlert) AmberWarning.copy(alpha = 0.7f) else cardBorder
+                        ),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
                             IconButton(
-                                onClick = onOpenSettings,
-                                modifier = Modifier.testTag("chat_quick_settings_button")
+                                onClick = { showCreditsSheet = true },
+                                modifier = Modifier.testTag("chat_credits_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Settings,
-                                    contentDescription = strings.navSettings,
-                                    tint = mutedText,
+                                    imageVector = Icons.Outlined.AccountBalanceWallet,
+                                    contentDescription = if (isThai) "เครดิตและโควต้า AI" else "AI Credits & Quota",
+                                    tint = when {
+                                        activeQuota?.isQuotaExhausted == true -> MaterialTheme.colorScheme.error
+                                        hasQuotaAlert -> AmberWarning
+                                        else -> TerminalEmerald
+                                    },
                                     modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            if (hasQuotaAlert) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 9.dp, end = 9.dp)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (activeQuota?.isQuotaExhausted == true) MaterialTheme.colorScheme.error
+                                            else AmberWarning
+                                        )
                                 )
                             }
                         }
@@ -401,11 +448,16 @@ fun ChatScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(messages, key = { it.id }) { msg ->
+                        val lastMsgId = messages.lastOrNull()?.id
+                        items(
+                            items = messages,
+                            key = { it.id },
+                            contentType = { it.role }
+                        ) { msg ->
                             ChatBubbleMinimal(
                                 message = msg,
                                 isDark = isDark,
-                                isStreamingThis = isStreaming && msg.id == messages.lastOrNull()?.id && msg.role == "assistant",
+                                isStreamingThis = isStreaming && msg.id == lastMsgId && msg.role == "assistant",
                                 onRunCodeInLinux = onRunCodeInLinux,
                                 onPreviewHtml = onPreviewHtml,
                                 onShowMessage = onShowMessage
@@ -1112,6 +1164,21 @@ fun ChatScreen(
                 showModelMenu = false
                 onOpenSettings()
             }
+        )
+    }
+
+    if (showCreditsSheet) {
+        ProviderCreditsSheet(
+            providers = providers,
+            activeProviderId = selectedProvider?.id,
+            hasKeyForProvider = hasKeyForProvider,
+            quotas = providerQuotas,
+            isDark = isDark,
+            onDismiss = { showCreditsSheet = false },
+            onRefreshProvider = onRefreshProviderBalance,
+            onRefreshAll = onRefreshAllBalances,
+            onOpenBillingUrl = onOpenBillingUrl,
+            onOpenSettings = onOpenSettings
         )
     }
 }

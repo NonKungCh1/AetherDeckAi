@@ -92,7 +92,7 @@
       relEyebrow: "บันทึกการอัปเดต",
       relTitle: "ประวัติเวอร์ชันและไฟล์ดาวน์โหลด",
       relDefaultNotes:
-        "อัปเดตเป็น 2.1.0-bata: เพิ่มเว็บเบราว์เซอร์ AetherBrowser ในตัว Linux (ค้นหาเว็บผ่าน DuckDuckGo, ทางลัดเอกสาร และกด \"บันทึกให้ AI อ่าน\" เก็บลง /workspace ได้ทันที), เพิ่มคำสั่ง search / browse / curl ใน Terminal, รองรับ ApkStart v0.6.7 บน Windows และตัวช่วยสร้าง MCP แบบกำหนดเอง",
+        "อัปเดตเป็น 2.2.0-bata: เปลี่ยนปุ่มตั้งค่าในหน้าแชทเป็นปุ่มเช็คเครดิตและโควต้า AI จาก API จริง (OpenRouter, DeepSeek, Kimi/Moonshot, SiliconFlow + HTTP rate-limit header และเวลารีเซ็ตแบบนับถอยหลังเมื่อโควต้าหมดหรือติดลิมิต 429) พร้อมลิงก์หน้า Billing ของทุกเจ้า และปรับปรุงความลื่นไหลลดอาการค้างขณะสตรีมแชทและเลื่อนรายการ",
       insEyebrow: "คู่มือการติดตั้ง",
       insTitle: "ติดตั้ง APK บน Android ใน 3 ขั้นตอน",
       step1Title: "ดาวน์โหลดไฟล์ APK",
@@ -179,7 +179,7 @@
       relEyebrow: "Changelog",
       relTitle: "Release history & downloads",
       relDefaultNotes:
-        "Updated to 2.1.0-bata: built-in AetherBrowser inside Linux workspace & Desktop OS (DuckDuckGo search, quick bookmarks, and Save for AI into /workspace), terminal search/browse/curl commands, ApkStart v0.6.7 compatibility, and Smart Custom MCP creator.",
+        "Updated to 2.2.0-bata: replaced the Chat settings button with a live AI Credits & Quota button (real balance APIs for OpenRouter, DeepSeek, Kimi/Moonshot, SiliconFlow, live HTTP rate-limit headers & reset countdown timers on exhaustion/429, plus direct Billing links) and optimized chat streaming, scrolling, and catalog performance to eliminate lag.",
       insEyebrow: "Install Guide",
       insTitle: "Install Android APK in 3 steps",
       step1Title: "Download the APK",
@@ -443,7 +443,7 @@
   }
 
   function applyFallbackRelease() {
-    const version = cfg.currentVersion || "2.1.0-bata";
+    const version = cfg.currentVersion || "2.2.0-bata";
     const apkFile = cfg.apkFileName || `AetherDeckAi-${version}.apk`;
     setText("heroVersionBadge", `v${version} • Android APK`);
     setText("heroReleaseCount", `v${version.split("-")[0]}`);
