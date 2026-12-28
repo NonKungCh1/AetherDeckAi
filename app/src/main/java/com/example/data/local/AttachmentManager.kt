@@ -26,6 +26,7 @@ data class ChatAttachment(
     val kind: AttachmentKind,
     val base64Data: String? = null,
     val textContent: String? = null,
+    val renderedPageImagesBase64: List<String> = emptyList(),
     val fromAuthorizedFolder: Boolean = false
 )
 
@@ -123,6 +124,7 @@ class AttachmentManager(private val context: Context) {
                     val encoded = if (bytes.isNotEmpty()) {
                         Base64.encodeToString(bytes, Base64.NO_WRAP)
                     } else null
+                    val extracted = UniversalFileExtractor.extractPdfInfo(context, uri, bytes)
                     ChatAttachment(
                         uriString = uri.toString(),
                         displayName = name,
@@ -130,12 +132,15 @@ class AttachmentManager(private val context: Context) {
                         sizeBytes = if (size > 0) size else bytes.size.toLong(),
                         kind = kind,
                         base64Data = encoded,
+                        textContent = extracted.text,
+                        renderedPageImagesBase64 = extracted.renderedPageImagesBase64,
                         fromAuthorizedFolder = fromAuthorizedFolder
                     )
                 }
                 AttachmentKind.TEXT -> {
                     val bytes = readCappedBytes(uri, MAX_TEXT_BYTES)
-                    val text = bytes.toString(Charsets.UTF_8).take(MAX_TEXT_CHARS)
+                    val text = UniversalFileExtractor.decodeIfLikelyText(bytes)
+                        ?: bytes.toString(Charsets.UTF_8).take(MAX_TEXT_CHARS)
                     ChatAttachment(
                         uriString = uri.toString(),
                         displayName = name,
@@ -147,18 +152,48 @@ class AttachmentManager(private val context: Context) {
                     )
                 }
                 AttachmentKind.BINARY -> {
-                    val summary = if (name.lowercase().endsWith(".zip") || mime == "application/zip") {
-                        summarizeZipEntries(uri)
-                    } else null
-                    ChatAttachment(
-                        uriString = uri.toString(),
-                        displayName = name,
-                        mimeType = mime,
-                        sizeBytes = size,
-                        kind = kind,
-                        textContent = summary,
-                        fromAuthorizedFolder = fromAuthorizedFolder
-                    )
+                    val structured = UniversalFileExtractor.extractOfficeOrArchive(context, uri, name, mime)
+                    if (structured != null) {
+                        ChatAttachment(
+                            uriString = uri.toString(),
+                            displayName = name,
+                            mimeType = mime,
+                            sizeBytes = size,
+                            kind = if (structured.treatAsText) AttachmentKind.TEXT else AttachmentKind.BINARY,
+                            textContent = structured.text,
+                            fromAuthorizedFolder = fromAuthorizedFolder
+                        )
+                    } else {
+                        val bytes = readCappedBytes(uri, MAX_TEXT_BYTES)
+                        val asText = UniversalFileExtractor.decodeIfLikelyText(bytes)
+                        if (asText != null && asText.isNotBlank()) {
+                            ChatAttachment(
+                                uriString = uri.toString(),
+                                displayName = name,
+                                mimeType = "text/plain",
+                                sizeBytes = if (size > 0) size else bytes.size.toLong(),
+                                kind = AttachmentKind.TEXT,
+                                textContent = asText,
+                                fromAuthorizedFolder = fromAuthorizedFolder
+                            )
+                        } else {
+                            val fallbackSummary = UniversalFileExtractor.inspectBinaryFallback(
+                                bytes = bytes,
+                                name = name,
+                                mime = mime,
+                                sizeBytes = if (size > 0) size else bytes.size.toLong()
+                            )
+                            ChatAttachment(
+                                uriString = uri.toString(),
+                                displayName = name,
+                                mimeType = mime,
+                                sizeBytes = if (size > 0) size else bytes.size.toLong(),
+                                kind = AttachmentKind.BINARY,
+                                textContent = fallbackSummary,
+                                fromAuthorizedFolder = fromAuthorizedFolder
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -244,16 +279,17 @@ class AttachmentManager(private val context: Context) {
         val wantsGeneralRead = broadReadKeywords.any { lowerPrompt.contains(it) }
 
         val targets = if (directMatches.isNotEmpty()) {
-            directMatches.take(5)
+            directMatches.take(6)
         } else if (wantsGeneralRead) {
             entries.filter { entry ->
                 val effectiveMime = entry.mimeType.ifBlank { guessMimeFromName(entry.displayName) }
                 val kind = classifyKind(effectiveMime, entry.displayName)
+                val ext = entry.displayName.substringAfterLast('.', "").lowercase()
                 kind == AttachmentKind.TEXT ||
                     kind == AttachmentKind.PDF ||
-                    entry.displayName.lowercase().endsWith(".zip")
+                    ext in setOf("zip", "docx", "docm", "xlsx", "xlsm", "pptx", "pptm", "odt", "ods", "odp", "epub", "rtf")
             }.sortedBy { it.sizeBytes.takeIf { s -> s > 0 } ?: Long.MAX_VALUE }
-                .take(5)
+                .take(6)
         } else {
             emptyList()
         }
@@ -376,25 +412,47 @@ class AttachmentManager(private val context: Context) {
                 "html", "htm" -> "text/html"
                 "xml" -> "application/xml"
                 "yaml", "yml" -> "application/yaml"
-                "zip" -> "application/zip"
-                "kt", "java", "py", "js", "ts", "tsx", "jsx", "rs", "go", "c", "cpp", "h", "sh", "sql", "css" -> "text/plain"
+                "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                "odt" -> "application/vnd.oasis.opendocument.text"
+                "ods" -> "application/vnd.oasis.opendocument.spreadsheet"
+                "odp" -> "application/vnd.oasis.opendocument.presentation"
+                "epub" -> "application/epub+zip"
+                "rtf" -> "application/rtf"
+                "svg" -> "image/svg+xml"
+                "heic" -> "image/heic"
+                "heif" -> "image/heif"
+                "zip", "jar", "apk", "aar", "whl" -> "application/zip"
+                "kt", "java", "py", "js", "ts", "tsx", "jsx", "rs", "go", "c", "cpp", "h", "sh", "sql", "css",
+                "scss", "sass", "less", "vue", "svelte", "astro", "dart", "swift", "scala", "lua", "r",
+                "tex", "bat", "ps1", "graphql", "proto", "tf", "hcl", "zig", "nim", "tsv", "jsonl", "ndjson" -> "text/plain"
                 else -> "application/octet-stream"
             }
         }
 
         fun classifyKind(mime: String, name: String): AttachmentKind {
             val m = mime.lowercase()
-            val ext = name.substringAfterLast('.', "").lowercase()
+            val lowerName = name.lowercase()
+            val ext = lowerName.substringAfterLast('.', "")
             val textExts = setOf(
-                "txt", "md", "markdown", "json", "csv", "html", "htm", "xml", "yaml", "yml",
-                "log", "ini", "toml", "env", "properties", "gradle", "kts",
-                "kt", "java", "py", "js", "ts", "tsx", "jsx", "rs", "go", "c", "cpp", "h", "cs", "php", "rb", "sh", "sql", "css"
+                "txt", "md", "markdown", "json", "jsonl", "ndjson", "csv", "tsv", "html", "htm", "xhtml", "svg",
+                "xml", "yaml", "yml", "log", "ini", "cfg", "conf", "toml", "env", "properties", "gradle", "kts",
+                "kt", "java", "py", "js", "mjs", "cjs", "ts", "tsx", "jsx", "rs", "go", "c", "cpp", "cc", "h", "hpp",
+                "cs", "php", "rb", "sh", "bash", "zsh", "fish", "bat", "cmd", "ps1", "sql", "css", "scss", "sass",
+                "less", "vue", "svelte", "astro", "dart", "swift", "scala", "lua", "r", "tex", "graphql", "gql",
+                "proto", "tf", "hcl", "zig", "nim", "cmake", "lock", "gitignore", "dockerfile", "editorconfig"
             )
+            val specialTextNames = setOf("makefile", "dockerfile", "readme", "license", "changelog", "jenkinsfile", "procfile")
             return when {
-                m.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp") -> AttachmentKind.IMAGE
+                ext == "svg" || m == "image/svg+xml" -> AttachmentKind.TEXT
+                m.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif") -> AttachmentKind.IMAGE
                 m.startsWith("audio/") || ext in setOf("mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "amr") -> AttachmentKind.AUDIO
                 m == "application/pdf" || ext == "pdf" -> AttachmentKind.PDF
-                m.startsWith("text/") || m in setOf("application/json", "application/xml", "application/yaml", "application/javascript") || ext in textExts -> AttachmentKind.TEXT
+                m.startsWith("text/") ||
+                    m in setOf("application/json", "application/xml", "application/yaml", "application/javascript", "application/x-yaml", "application/toml", "application/sql") ||
+                    ext in textExts ||
+                    lowerName in specialTextNames -> AttachmentKind.TEXT
                 else -> AttachmentKind.BINARY
             }
         }

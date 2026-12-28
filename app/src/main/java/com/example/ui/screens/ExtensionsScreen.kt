@@ -79,7 +79,7 @@ fun ExtensionsScreen(
     onSaveSkill: (String?, String, String, String, String, String) -> Unit,
     onImportSkillMarkdown: (String) -> Unit,
     onDeleteSkill: (String) -> Unit,
-    initialSection: Int = 0,
+    initialSection: Int = 1,
     onOpenMcpUrl: (String) -> Unit = {},
     isImportingSkill: Boolean = false,
     onImportSkillUri: (Uri, () -> Unit) -> Unit = { _, _ -> },
@@ -90,10 +90,10 @@ fun ExtensionsScreen(
 ) {
     val strings = LocalAppStrings.current
     val isThai = com.example.i18n.LocalAppLanguage.current == com.example.i18n.AppLanguage.TH
-    // 0 = All (MCP & Skills separated into clear sections), 1 = MCP only, 2 = Skills only
-    var selectedSection by remember { mutableIntStateOf(initialSection) }
+    // 1 = MCP, 2 = Skills (removed "All" tab per user request)
+    var selectedSection by remember { mutableIntStateOf(if (initialSection == 2) 2 else 1) }
     LaunchedEffect(initialSection) {
-        selectedSection = initialSection
+        selectedSection = if (initialSection == 2) 2 else 1
     }
 
     var selectedSkillCategory by remember { mutableStateOf("ALL") }
@@ -212,7 +212,7 @@ fun ExtensionsScreen(
 
             Spacer(Modifier.height(12.dp))
 
-            // Sleek Segmented Switcher Bar (All / MCP / Skills)
+            // Segmented Switcher Bar (MCP / Skills only)
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
@@ -223,17 +223,8 @@ fun ExtensionsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    SegmentTabButton(
-                        label = strings.sectionAll,
-                        selected = selectedSection == 0,
-                        accent = MaterialTheme.colorScheme.primary,
-                        onClick = { selectedSection = 0 },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tools_filter_all")
-                    )
                     SegmentTabButton(
                         label = "${strings.navMcp} ($activeMcpCount)",
                         icon = Icons.Outlined.Hub,
@@ -241,7 +232,7 @@ fun ExtensionsScreen(
                         accent = SkyCyan,
                         onClick = { selectedSection = 1 },
                         modifier = Modifier
-                            .weight(1.1f)
+                            .weight(1f)
                             .testTag("tools_filter_mcp")
                     )
                     SegmentTabButton(
@@ -251,7 +242,7 @@ fun ExtensionsScreen(
                         accent = TerminalEmerald,
                         onClick = { selectedSection = 2 },
                         modifier = Modifier
-                            .weight(1.1f)
+                            .weight(1f)
                             .testTag("tools_filter_skills")
                     )
                 }

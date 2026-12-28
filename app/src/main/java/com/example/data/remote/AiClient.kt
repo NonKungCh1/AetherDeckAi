@@ -294,6 +294,12 @@ class AiClient {
                         lines.add("\n\n--- File ($src): ${att.displayName} ---\n${att.textContent}\n--- End File ---")
                     }
                 }
+                AttachmentKind.PDF -> {
+                    if (!att.textContent.isNullOrBlank()) {
+                        val src = if (att.fromAuthorizedFolder) "authorized folder" else "uploaded"
+                        lines.add("\n\n--- PDF ($src): ${att.displayName} ---\n${att.textContent}\n--- End PDF ---")
+                    }
+                }
                 AttachmentKind.BINARY -> {
                     val info = "Attached file: ${att.displayName} (${att.mimeType}, ${AttachmentManager.formatSize(att.sizeBytes)})"
                     val extra = att.textContent?.let { "\n$it" }.orEmpty()
@@ -324,19 +330,23 @@ class AiClient {
             if (idx == lastUserIdx && attachments.isNotEmpty()) {
                 val textBlock = m.content + buildTextAttachmentsBlock(attachments)
                 val images = attachments.filter { it.kind == AttachmentKind.IMAGE && !it.base64Data.isNullOrBlank() }
+                    .map { it.mimeType to it.base64Data!! } +
+                    attachments.filter { it.kind == AttachmentKind.PDF }
+                        .flatMap { it.renderedPageImagesBase64 }
+                        .map { "image/jpeg" to it }
                 val nonImageBinaryNotes = attachments.filter {
-                    (it.kind == AttachmentKind.AUDIO || it.kind == AttachmentKind.PDF)
+                    it.kind == AttachmentKind.AUDIO || (it.kind == AttachmentKind.PDF && it.textContent.isNullOrBlank() && it.renderedPageImagesBase64.isEmpty())
                 }.joinToString("") { "\n[Attached ${it.kind.name.lowercase()}: ${it.displayName} (${it.mimeType}, ${AttachmentManager.formatSize(it.sizeBytes)})]" }
                 if (images.isNotEmpty()) {
                     val parts = JSONArray()
                     parts.put(JSONObject().put("type", "text").put("text", textBlock + nonImageBinaryNotes))
-                    images.forEach { img ->
+                    images.forEach { (imgMime, imgB64) ->
                         parts.put(
                             JSONObject()
                                 .put("type", "image_url")
                                 .put(
                                     "image_url",
-                                    JSONObject().put("url", "data:${img.mimeType};base64,${img.base64Data}")
+                                    JSONObject().put("url", "data:$imgMime;base64,$imgB64")
                                 )
                         )
                     }
@@ -411,9 +421,14 @@ class AiClient {
             if (idx == lastUserIdx && attachments.isNotEmpty()) {
                 val contentArr = JSONArray()
                 val textBlock = m.content + buildTextAttachmentsBlock(attachments) +
-                    attachments.filter { it.kind == AttachmentKind.AUDIO || it.kind == AttachmentKind.PDF }
+                    attachments.filter { it.kind == AttachmentKind.AUDIO }
                         .joinToString("") { "\n[Attached ${it.kind.name.lowercase()}: ${it.displayName} (${it.mimeType})]" }
-                attachments.filter { it.kind == AttachmentKind.IMAGE && !it.base64Data.isNullOrBlank() }.forEach { img ->
+                val visualBlocks = attachments.filter { it.kind == AttachmentKind.IMAGE && !it.base64Data.isNullOrBlank() }
+                    .map { it.mimeType to it.base64Data!! } +
+                    attachments.filter { it.kind == AttachmentKind.PDF }
+                        .flatMap { it.renderedPageImagesBase64 }
+                        .map { "image/jpeg" to it }
+                visualBlocks.forEach { (imgMime, imgB64) ->
                     contentArr.put(
                         JSONObject()
                             .put("type", "image")
@@ -421,8 +436,8 @@ class AiClient {
                                 "source",
                                 JSONObject()
                                     .put("type", "base64")
-                                    .put("media_type", img.mimeType)
-                                    .put("data", img.base64Data)
+                                    .put("media_type", imgMime)
+                                    .put("data", imgB64)
                             )
                     )
                 }
@@ -605,13 +620,16 @@ class AiClient {
         filtered.forEachIndexed { idx, m ->
             if (idx == lastUserIdx && attachments.isNotEmpty()) {
                 val textBlock = m.content + buildTextAttachmentsBlock(attachments) +
-                    attachments.filter { it.kind == AttachmentKind.AUDIO || it.kind == AttachmentKind.PDF }
+                    attachments.filter { it.kind == AttachmentKind.AUDIO }
                         .joinToString("") { "\n[Attached ${it.kind.name.lowercase()}: ${it.displayName}]" }
                 val msgObj = JSONObject().put("role", m.role).put("content", textBlock)
                 val images = attachments.filter { it.kind == AttachmentKind.IMAGE && !it.base64Data.isNullOrBlank() }
+                    .map { it.base64Data!! } +
+                    attachments.filter { it.kind == AttachmentKind.PDF }
+                        .flatMap { it.renderedPageImagesBase64 }
                 if (images.isNotEmpty()) {
                     val imgArr = JSONArray()
-                    images.forEach { imgArr.put(it.base64Data) }
+                    images.forEach { imgArr.put(it) }
                     msgObj.put("images", imgArr)
                 }
                 messages.put(msgObj)

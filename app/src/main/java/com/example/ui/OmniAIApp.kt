@@ -138,7 +138,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
     var currentTabRoute by rememberSaveable { mutableStateOf(OmniDestination.CHAT.route) }
     val currentTab = OmniDestination.entries.firstOrNull { it.route == currentTabRoute } ?: OmniDestination.CHAT
     fun setTab(dest: OmniDestination) { currentTabRoute = dest.route }
-    var toolsInitialSection by rememberSaveable { mutableIntStateOf(0) }
+    var toolsInitialSection by rememberSaveable { mutableIntStateOf(1) }
     var linuxInitialTab by rememberSaveable { mutableIntStateOf(0) }
     var drawerSearch by rememberSaveable { mutableStateOf("") }
 
@@ -367,7 +367,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                 label = label,
                                 selected = selected,
                                 onClick = {
-                                    if (dest == OmniDestination.TOOLS) toolsInitialSection = 0
+                                    if (dest == OmniDestination.TOOLS) toolsInitialSection = 1
                                     setTab(dest)
                                     scope.launch { drawerState.close() }
                                 },
