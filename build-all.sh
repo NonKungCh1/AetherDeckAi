@@ -19,19 +19,28 @@ cp -f app/build/outputs/apk/debug/app-debug.apk "release/${APK_NAME}"
 cp -f "release/${APK_NAME}" "docs/downloads/${APK_NAME}"
 APK_SHA="$(sha256sum "release/${APK_NAME}" | awk '{print $1}')"
 
-echo "=== [2/2] Building Windows Desktop EXE ==="
-node desktop/build-exe.mjs
+echo "=== [2/2] Packaging Desktop Source & Electron EXE ==="
+rm -f docs/downloads/AetherDeckAi-Desktop-1.0.0-bata.zip
+zip -r docs/downloads/AetherDeckAi-Desktop-1.0.0-bata.zip desktop -x "*/node_modules/*" "*/.cache/*"
 
-EXE_PATH="$(ls -t release/AetherDeckAi-Desktop-*.exe | head -n 1)"
-EXE_SHA="$(sha256sum "$EXE_PATH" | awk '{print $1}')"
-EXE_ZIP_PATH="$(ls -t docs/downloads/AetherDeckAi-Desktop-*-win-x64.zip | head -n 1)"
-EXE_ZIP_SHA="$(sha256sum "$EXE_ZIP_PATH" | awk '{print $1}')"
+if [[ -d "desktop/node_modules/electron-builder" ]]; then
+  if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* || "$(uname -s)" == CYGWIN* ]] || command -v wine >/dev/null 2>&1; then
+    node desktop/build-exe.mjs
+  else
+    echo "NOTE: Linux host has no Wine installed; push to GitHub Actions (windows-latest) to compile single-file Electron .exe."
+  fi
+else
+  echo "NOTE: Run 'cd desktop && npm install' first (or push to GitHub Actions windows-latest) to build Electron .exe."
+fi
 
 echo ""
-echo "=== ALL BUILDS COMPLETE ==="
+echo "=== BUILD SUMMARY ==="
 echo "APK     : release/${APK_NAME}"
 echo "APK SHA : ${APK_SHA}"
-echo "EXE     : ${EXE_PATH}"
-echo "EXE SHA : ${EXE_SHA}"
-echo "EXE ZIP : ${EXE_ZIP_PATH}"
-echo "ZIP SHA : ${EXE_ZIP_SHA}"
+echo "SRC ZIP : docs/downloads/AetherDeckAi-Desktop-1.0.0-bata.zip"
+if ls release/AetherDeckAi-Desktop-*.exe >/dev/null 2>&1; then
+  EXE_PATH="$(ls -t release/AetherDeckAi-Desktop-*.exe | head -n 1)"
+  EXE_SHA="$(sha256sum "$EXE_PATH" | awk '{print $1}')"
+  echo "EXE     : ${EXE_PATH}"
+  echo "EXE SHA : ${EXE_SHA}"
+fi

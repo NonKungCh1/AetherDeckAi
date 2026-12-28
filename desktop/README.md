@@ -1,28 +1,22 @@
 # AetherDeckAi Desktop (`1.0.0-bata`)
 
-เชื่อมคอมพิวเตอร์ (Windows / macOS / Linux) เข้ากับแอปมือถือ **AetherDeckAi `2.3.0-bata`** และส่วนเสริมเว็บ **AetherDeckAi Browser Control `1.0.0-bata`** ด้วยบัญชีเดียวกัน
+โปรแกรมเดสก์ท็อป **Native Electron** (สถาปัตยกรรมเดียวกับ Antigravity / VS Code — **ไม่ใช่ WebApp** ไม่พึ่งพา Edge/Chrome `--app` และไม่มีหน้าต่างจอดำ)
 
-## ความสามารถ (หน้าต่างโปรแกรม IDE แบบ Antigravity — ไม่มีหน้าจอดำ ไม่มีแท็บเบราว์เซอร์)
-- **File Explorer & Multi-tab Code Editor** เปิดโฟลเดอร์โปรเจกต์, สร้างไฟล์/โฟลเดอร์, แก้โค้ดพร้อมเลขบรรทัด, `Ctrl+S` บันทึก และ **HTML Preview** ในตัว
-- **AI Agent Panel ในตัวโปรแกรม (BYOK)** รองรับ **Ollama (ในเครื่อง)**, Gemini, OpenAI, DeepSeek, OpenRouter และ Custom — สั่งค้นหา/อ่าน/เขียนไฟล์, เปิดโปรแกรม และควบคุมแท็บเว็บได้จากช่องแชทขวา
-- **เปิดโปรแกรมบนคอม** (`vscode`, `chrome`, `edge`, `notepad`, `explorer`, `terminal`, `calculator`)
-- **ควบคุมแท็บเว็บจริง** ผ่านส่วนเสริมเบราว์เซอร์ (`/browser-extension`) และจับคู่มือถือด้วยบัญชีเดียวกัน + Pairing Token
+## ความสามารถ
+- **File Explorer & Multi-tab Code Editor** เปิดโฟลเดอร์โปรเจกต์ด้วย Native Dialog, สร้างไฟล์/โฟลเดอร์, แก้โค้ดพร้อมเลขบรรทัด, `Ctrl+S` บันทึก (ไม่มี HTML Web Preview)
+- **AI Agent Panel ในตัว (BYOK)** รองรับ **Ollama (ในเครื่อง)**, Gemini, OpenAI, DeepSeek, OpenRouter และ Custom — สั่งค้นหา/อ่าน/เขียนไฟล์, เปิดโปรแกรม และควบคุมแท็บเว็บภายนอกผ่านส่วนเสริม
+- **Headless JSON API Bridge** พอร์ต `4789` (รับเฉพาะคำสั่ง JSON จากแอปมือถือ `2.3.0-bata` และ Browser Extension `1.0.0-bata` — **ไม่เปิดหน้าเว็บ UI**)
+- **IPC ภายในโปรแกรมโดยตรง** หน้าต่างโปรแกรมคุยกับตัวประมวลผลไฟล์และ AI ผ่าน Electron IPC โดยตรง
 
 ## วิธีเปิดใช้งาน
-
-### Windows (แนะนำ — ไฟล์เดียว `.exe` เปิดเป็นหน้าต่างโปรแกรมทันที)
-1. ดับเบิลคลิกไฟล์ **`AetherDeckAi-Desktop-1.0.0-bata.exe`**
-   - *หมายเหตุ:* เนื่องจากเป็นไฟล์รุ่น beta ที่ยังไม่ได้เซ็นใบรับรองดิจิทัล หาก Windows SmartScreen แจ้งเตือน ให้กด **ข้อมูลเพิ่มเติม → เรียกใช้ต่อไป**
-2. โปรแกรมจะเปิดเป็นหน้าต่าง **AetherDeckAi Desktop** แยกเฉพาะ (ไม่มีหน้าต่างจอดำ ไม่มีแถบ URL/แท็บ) และปิดการทำงานอัตโนมัติเมื่อกดปิดหน้าต่างหรือกดปุ่ม **ปิด**
-3. กด **AI** เพื่อตั้งค่าโมเดล/API Key และกด **Sync** เพื่อคัดลอก **Pairing Token** & **Wi-Fi URL** ไปใส่ในแอปมือถือและส่วนเสริมเบราว์เซอร์
-
-### macOS / Linux (หรือรันจากซอร์สโค้ด — ต้องมี Node.js 18+)
-- **Windows (source):** ดับเบิลคลิก `start-windows.bat`
-- **macOS / Linux:** รัน `chmod +x start-mac-linux.sh && ./start-mac-linux.sh`
-
-## วิธีสร้างไฟล์ `.exe` ใหม่เอง
-ต้องใช้ Node.js 22+:
-```bash
-npm run build:exe
-```
-ผลลัพธ์จะสร้างไฟล์ `.exe` ที่ `release/AetherDeckAi-Desktop-1.0.0-bata.exe` และไฟล์บีบอัดสำหรับเว็บที่ `docs/downloads/AetherDeckAi-Desktop-1.0.0-bata-win-x64.zip`
+- **Windows (.exe):** ดาวน์โหลด **`AetherDeckAi-Desktop-1.0.0-bata.exe`** จาก GitHub Releases (สร้างอัตโนมัติด้วย `electron-builder` บน `windows-latest`)
+- **รันจากซอร์สโค้ด (Windows / macOS / Linux):** ต้องมี Node.js 20+
+  - Windows: ดับเบิลคลิก `start-windows.bat`
+  - macOS / Linux: `chmod +x start-mac-linux.sh && ./start-mac-linux.sh`
+- **สร้างไฟล์ `.exe` เองบน Windows:**
+  ```bash
+  cd desktop
+  npm install
+  npm run build:exe
+  ```
+  ผลลัพธ์จะอยู่ที่ `release/AetherDeckAi-Desktop-1.0.0-bata.exe`

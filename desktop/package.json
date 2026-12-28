@@ -1,15 +1,56 @@
 {
   "name": "aetherdeckai-desktop",
   "version": "1.0.0-bata",
-  "description": "AetherDeckAi Desktop Companion (1.0.0-bata) — Local PC bridge for files, apps, code editing, and browser control paired with the same Google account.",
+  "description": "AetherDeckAi Desktop (1.0.0-bata) — Native Electron AI IDE & PC bridge (no WebApp, no Edge/Chrome wrapper).",
   "type": "module",
-  "main": "server.mjs",
+  "main": "electron-main.cjs",
   "scripts": {
-    "start": "node server.mjs",
-    "build:exe": "node build-exe.mjs"
+    "start": "electron .",
+    "start:bridge": "node server.mjs",
+    "build:exe": "electron-builder --win portable --publish never",
+    "build:installer": "electron-builder --win nsis --publish never"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.aistudio.aetherdeckai.desktop",
+    "productName": "AetherDeckAi Desktop",
+    "copyright": "Copyright © 2026 NonKungCh",
+    "directories": {
+      "output": "../release"
+    },
+    "files": [
+      "electron-main.cjs",
+      "preload.cjs",
+      "server.mjs",
+      "public/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "AetherDeckAi-Desktop-${version}.exe"
+    },
+    "nsis": {
+      "artifactName": "AetherDeckAi-Desktop-Setup-${version}.exe",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
   },
   "author": "NonKungCh",
   "license": "MIT"

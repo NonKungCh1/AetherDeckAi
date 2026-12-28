@@ -1,4 +1,4 @@
-name: Build AetherDeckAi Desktop EXE
+name: Build AetherDeckAi Desktop EXE (Electron)
 
 on:
   push:
@@ -8,8 +8,8 @@ permissions:
   contents: write
 
 jobs:
-  build-windows-exe:
-    runs-on: ubuntu-latest
+  build-electron-windows-exe:
+    runs-on: windows-latest
 
     steps:
       - name: Checkout repository
@@ -20,29 +20,27 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Build standalone Windows EXE + ZIP + Extension ZIP
-        run: |
-          node desktop/build-exe.mjs
-          rm -f /tmp/AetherDeckAi-Extension-1.0.0-bata.zip
-          zip -r release/AetherDeckAi-Extension-1.0.0-bata.zip browser-extension
+      - name: Install Electron & electron-builder dependencies
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
 
-      - name: Compute checksums
+      - name: Build native Electron Windows portable EXE (no WebApp)
+        working-directory: desktop
+        run: npx electron-builder --win portable --x64 --publish never
+
+      - name: Package Browser Extension ZIP & compute checksums
         id: exe_meta
+        shell: pwsh
         run: |
-          EXE_FILE=$(ls release/AetherDeckAi-Desktop-*.exe | head -n 1)
-          ZIP_FILE=$(ls docs/downloads/AetherDeckAi-Desktop-*-win-x64.zip | head -n 1)
-          EXT_FILE="release/AetherDeckAi-Extension-1.0.0-bata.zip"
-          EXE_NAME=$(basename "$EXE_FILE")
-          ZIP_NAME=$(basename "$ZIP_FILE")
-          cp -f "$ZIP_FILE" "release/$ZIP_NAME"
-          EXE_SHA=$(sha256sum "$EXE_FILE" | awk '{print $1}')
-          ZIP_SHA=$(sha256sum "$ZIP_FILE" | awk '{print $1}')
-          echo "exe_name=$EXE_NAME" >> "$GITHUB_OUTPUT"
-          echo "zip_name=$ZIP_NAME" >> "$GITHUB_OUTPUT"
-          echo "exe_sha256=$EXE_SHA" >> "$GITHUB_OUTPUT"
-          echo "zip_sha256=$ZIP_SHA" >> "$GITHUB_OUTPUT"
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          Compress-Archive -Path browser-extension -DestinationPath release/AetherDeckAi-Extension-1.0.0-bata.zip -Force
+          $exe = Get-Item "release/AetherDeckAi-Desktop-*.exe" | Where-Object { $_.Name -notmatch "Setup" } | Select-Object -First 1
+          if (-not $exe) { throw "Desktop EXE was not generated!" }
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "exe_name=$($exe.Name)"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "exe_sha256=$hash"
 
-      - name: Upload EXE artifact
+      - name: Upload Electron EXE artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.exe_meta.outputs.exe_name }}
@@ -52,13 +50,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: desktop-v1.0.0-bata
-          name: AetherDeckAi Desktop 1.0.0-bata (Windows EXE)
+          name: AetherDeckAi Desktop 1.0.0-bata (Electron EXE)
           prerelease: true
           body: |
-            AetherDeckAi Desktop Companion 1.0.0-bata for Windows x64 (Standalone EXE, no Node.js required)
+            AetherDeckAi Desktop 1.0.0-bata for Windows x64 — Native Electron IDE (No WebApp, no Edge/Chrome wrapper)
             - EXE SHA-256: `${{ steps.exe_meta.outputs.exe_sha256 }}`
-            - ZIP SHA-256: `${{ steps.exe_meta.outputs.zip_sha256 }}`
           files: |
             release/${{ steps.exe_meta.outputs.exe_name }}
-            release/${{ steps.exe_meta.outputs.zip_name }}
             release/AetherDeckAi-Extension-1.0.0-bata.zip

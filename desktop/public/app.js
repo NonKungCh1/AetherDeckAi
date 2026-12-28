@@ -1,10 +1,10 @@
+const desktop = window.aetherDesktop;
 let token = "";
 let workspaceRoots = [];
 const expandedDirs = new Set();
 const openTabs = []; // { path, name, content, savedContent }
 let activeTabPath = "";
 let chatHistory = [];
-let previewOpen = false;
 let toastTimer = null;
 
 function toast(msg) {
@@ -15,16 +15,13 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
 }
 
-async function api(url, options = {}) {
-  const headers = {
-    "Content-Type": "application/json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(options.headers || {})
-  };
-  const res = await fetch(url, { ...options, headers });
-  const data = await res.json();
-  if (!res.ok || data.ok === false) {
-    throw new Error(data.error || `HTTP ${res.status}`);
+async function ipc(action, payload = {}) {
+  if (!desktop || typeof desktop.invoke !== "function") {
+    throw new Error("AetherDeckAi Desktop requires the native Electron desktop app.");
+  }
+  const data = await desktop.invoke(action, payload);
+  if (data && data.ok === false) {
+    throw new Error(data.error || "Action failed");
   }
   return data;
 }
@@ -60,29 +57,16 @@ function updateCursorInfo() {
   document.getElementById("sbCursor").textContent = `Ln ${before.length}, Col ${before[before.length - 1].length + 1}`;
 }
 
-function updateHtmlPreview() {
-  const iframe = document.getElementById("htmlPreview");
-  const tab = openTabs.find((t) => t.path === activeTabPath);
-  if (previewOpen && tab && /\.html?$/i.test(tab.name)) {
-    iframe.classList.remove("hidden");
-    iframe.srcdoc = document.getElementById("editorContent").value;
-  } else {
-    iframe.classList.add("hidden");
-  }
-}
-
 function renderTabs() {
   const list = document.getElementById("editorTabs");
   list.innerHTML = "";
   const welcome = document.getElementById("editorWelcome");
   const container = document.getElementById("editorContainer");
-  const previewBtn = document.getElementById("previewToggleBtn");
   const activeTab = openTabs.find((t) => t.path === activeTabPath);
 
   if (!activeTab) {
     welcome.classList.remove("hidden");
     container.classList.add("hidden");
-    previewBtn.classList.add("hidden");
     document.getElementById("sbFile").textContent = "No file open";
     document.getElementById("sbLang").textContent = "Plain";
     document.getElementById("activeFileCtxLabel").textContent = "แนบไฟล์ที่เปิดอยู่ (ไม่มี)";
@@ -91,7 +75,6 @@ function renderTabs() {
 
   welcome.classList.add("hidden");
   container.classList.remove("hidden");
-  previewBtn.classList.toggle("hidden", !/\.html?$/i.test(activeTab.name));
   document.getElementById("sbFile").textContent = activeTab.path;
   document.getElementById("sbLang").textContent = detectLanguage(activeTab.name);
   document.getElementById("activeFileCtxLabel").textContent = `แนบไฟล์: ${activeTab.name}`;
@@ -128,7 +111,6 @@ function selectTab(filePath) {
     document.getElementById("editorContent").value = tab.content;
     updateLineNumbers();
     updateCursorInfo();
-    updateHtmlPreview();
   }
   renderTabs();
   highlightActiveTreeRow();
@@ -155,7 +137,7 @@ async function openFile(filePath) {
     return;
   }
   try {
-    const data = await api(`/api/files/read?path=${encodeURIComponent(filePath)}`);
+    const data = await ipc("files:read", { path: filePath });
     openTabs.push({ path: data.path, name: baseName(data.path), content: data.content, savedContent: data.content });
     selectTab(data.path);
   } catch (e) {
@@ -168,7 +150,7 @@ async function saveActiveFile() {
   if (!tab) return toast("ยังไม่ได้เปิดไฟล์");
   try {
     const content = document.getElementById("editorContent").value;
-    await api("/api/files/write", { method: "POST", body: JSON.stringify({ path: tab.path, content }) });
+    await ipc("files:write", { path: tab.path, content });
     tab.content = content;
     tab.savedContent = content;
     renderTabs();
@@ -185,7 +167,7 @@ function highlightActiveTreeRow() {
 }
 
 async function renderTreeLevel(container, dirPath, depth) {
-  const data = await api(`/api/files/tree?path=${encodeURIComponent(dirPath)}`);
+  const data = await ipc("files:tree", { path: dirPath });
   for (const ent of data.entries) {
     const row = document.createElement("button");
     row.type = "button";
@@ -240,7 +222,7 @@ function renderStatus(data) {
 
   const ext = document.getElementById("extStatus");
   if (data.extensionConnected) {
-    ext.textContent = `Ext: Live`;
+    ext.textContent = "Ext: Live";
     ext.className = "status-pill status-pill--on";
   } else {
     ext.textContent = "Ext: Offline";
@@ -264,7 +246,7 @@ function renderStatus(data) {
     btn.textContent = app;
     btn.onclick = async () => {
       try {
-        await api("/api/open-app", { method: "POST", body: JSON.stringify({ app }) });
+        await ipc("open:app", { app });
         toast(`เปิด ${app} แล้ว`);
       } catch (e) { toast(e.message); }
     };
@@ -281,13 +263,13 @@ function renderStatus(data) {
   });
 }
 
+let initialized = false;
 async function loadStatus() {
   try {
-    const first = !token;
-    const data = token ? await api("/api/status") : await (await fetch("/api/local-bootstrap")).json();
-    if (!data.ok) throw new Error(data.error || "Failed to load");
+    const data = await ipc("status");
     renderStatus(data);
-    if (first) {
+    if (!initialized) {
+      initialized = true;
       await refreshFileTree();
       await loadAiConfig();
     }
@@ -298,7 +280,7 @@ async function loadStatus() {
 
 async function loadAiConfig() {
   try {
-    const cfg = await api("/api/ai/config");
+    const cfg = await ipc("ai:getConfig");
     document.getElementById("aiProvider").value = cfg.provider || "ollama";
     document.getElementById("aiBaseUrl").value = cfg.baseUrl || "http://127.0.0.1:11434";
     document.getElementById("aiModel").value = cfg.model || "";
@@ -343,10 +325,7 @@ async function sendAgentMessage(presetText = null) {
     const activeFile = document.getElementById("attachActiveFile").checked && tab
       ? { path: tab.path, content: document.getElementById("editorContent").value }
       : null;
-    const res = await api("/api/ai/chat", {
-      method: "POST",
-      body: JSON.stringify({ messages: chatHistory, activeFile })
-    });
+    const res = await ipc("ai:chat", { messages: chatHistory, activeFile });
     chatHistory.push({ role: "assistant", content: res.reply });
     appendMessage("ai", res.reply, res.toolSteps || []);
     if ((res.toolSteps || []).some((s) => s.tool === "write_file" && s.result?.ok)) {
@@ -364,7 +343,7 @@ async function runSearch(query) {
   switchPanel("search");
   document.getElementById("fileQuery").value = query;
   try {
-    const data = await api(`/api/files/search?q=${encodeURIComponent(query)}`);
+    const data = await ipc("files:search", { q: query });
     const list = document.getElementById("fileResults");
     list.innerHTML = "";
     data.files.forEach((f) => {
@@ -390,15 +369,13 @@ function switchPanel(name) {
 
 async function pickFolder() {
   try {
-    const res = await api("/api/dialog/pick-folder", { method: "POST" });
-    if (res.path) {
+    const res = await desktop.pickFolder();
+    if (res && res.path) {
       workspaceRoots = res.workspaceRoots || workspaceRoots;
       expandedDirs.add(res.path);
       document.getElementById("activeWorkspaceLabel").textContent = baseName(res.path);
       await refreshFileTree();
       toast(`เปิดโฟลเดอร์ ${baseName(res.path)} แล้ว`);
-    } else if (!res.supported) {
-      openModal("pairingModal");
     }
   } catch (e) { toast(e.message); }
 }
@@ -411,7 +388,7 @@ async function createItem(isDir) {
   const sep = root.includes("\\") ? "\\" : "/";
   const target = `${root.replace(/[\\/]+$/, "")}${sep}${name.trim()}`;
   try {
-    await api("/api/files/create", { method: "POST", body: JSON.stringify({ path: target, isDir }) });
+    await ipc("files:create", { path: target, isDir });
     await refreshFileTree();
     if (!isDir) await openFile(target);
     toast(`สร้าง ${name.trim()} แล้ว`);
@@ -426,10 +403,8 @@ document.querySelectorAll(".act-btn[data-panel]").forEach((b) => { b.onclick = (
 document.querySelectorAll(".modal-close").forEach((b) => { b.onclick = () => closeModal(b.dataset.close); });
 document.querySelectorAll(".modal").forEach((m) => { m.onclick = (e) => { if (e.target === m) m.classList.add("hidden"); }; });
 document.getElementById("toggleAgentBtn").onclick = () => {
-  const body = document.querySelector(".ide-body");
-  const pane = document.getElementById("agentPane");
-  pane.classList.toggle("hidden");
-  body.classList.toggle("no-agent");
+  document.getElementById("agentPane").classList.toggle("hidden");
+  document.querySelector(".ide-body").classList.toggle("no-agent");
 };
 document.getElementById("openPairingBtn").onclick = () => openModal("pairingModal");
 document.getElementById("openAiSettingsBtn").onclick = () => openModal("aiModal");
@@ -444,7 +419,6 @@ document.getElementById("newFolderBtn").onclick = () => createItem(true);
 document.getElementById("refreshTreeBtn").onclick = refreshFileTree;
 document.getElementById("refreshLogsBtn").onclick = loadStatus;
 document.getElementById("saveFileBtn").onclick = saveActiveFile;
-document.getElementById("previewToggleBtn").onclick = () => { previewOpen = !previewOpen; updateHtmlPreview(); };
 document.getElementById("searchFilesBtn").onclick = () => runSearch(document.getElementById("fileQuery").value.trim());
 document.getElementById("globalSearchInput").onkeydown = (e) => { if (e.key === "Enter") runSearch(e.target.value.trim()); };
 document.getElementById("copyTokenBtn").onclick = () => { navigator.clipboard?.writeText(token); toast("คัดลอก Pairing Token แล้ว"); };
@@ -463,7 +437,6 @@ editorEl.oninput = () => {
   const tab = openTabs.find((t) => t.path === activeTabPath);
   if (tab) tab.content = editorEl.value;
   updateLineNumbers();
-  updateHtmlPreview();
   renderTabs();
 };
 editorEl.onscroll = () => { document.getElementById("lineNumbers").scrollTop = editorEl.scrollTop; };
@@ -486,7 +459,7 @@ document.getElementById("saveAccountBtn").onclick = async () => {
   try {
     const accountEmail = document.getElementById("accountEmail").value.trim();
     const roots = document.getElementById("workspaceRoots").value.split("\n").map((s) => s.trim()).filter(Boolean);
-    await api("/api/account", { method: "POST", body: JSON.stringify({ accountEmail, workspaceRoots: roots }) });
+    await ipc("account:save", { accountEmail, workspaceRoots: roots });
     toast("บันทึกการตั้งค่าแล้ว");
     await loadStatus();
     await refreshFileTree();
@@ -494,7 +467,7 @@ document.getElementById("saveAccountBtn").onclick = async () => {
 };
 document.getElementById("rotateTokenBtn").onclick = async () => {
   try {
-    const res = await api("/api/token/rotate", { method: "POST" });
+    const res = await ipc("token:rotate");
     token = res.pairingToken;
     toast("สุ่ม Token ใหม่แล้ว — อัปเดตในมือถือและ Extension ด้วย");
     loadStatus();
@@ -517,14 +490,11 @@ document.getElementById("aiProvider").onchange = (e) => {
 };
 document.getElementById("saveAiBtn").onclick = async () => {
   try {
-    await api("/api/ai/config", {
-      method: "POST",
-      body: JSON.stringify({
-        provider: document.getElementById("aiProvider").value,
-        baseUrl: document.getElementById("aiBaseUrl").value.trim(),
-        model: document.getElementById("aiModel").value.trim(),
-        apiKey: document.getElementById("aiApiKey").value.trim()
-      })
+    await ipc("ai:saveConfig", {
+      provider: document.getElementById("aiProvider").value,
+      baseUrl: document.getElementById("aiBaseUrl").value.trim(),
+      model: document.getElementById("aiModel").value.trim(),
+      apiKey: document.getElementById("aiApiKey").value.trim()
     });
     document.getElementById("aiApiKey").value = "";
     await loadAiConfig();
@@ -534,7 +504,7 @@ document.getElementById("saveAiBtn").onclick = async () => {
 };
 document.getElementById("clearAiKeyBtn").onclick = async () => {
   try {
-    await api("/api/ai/config", { method: "POST", body: JSON.stringify({ clearApiKey: true }) });
+    await ipc("ai:saveConfig", { clearApiKey: true });
     await loadAiConfig();
     toast("ลบ API Key แล้ว");
   } catch (e) { toast(e.message); }
@@ -542,14 +512,14 @@ document.getElementById("clearAiKeyBtn").onclick = async () => {
 
 document.getElementById("openUrlBtn").onclick = async () => {
   try {
-    const data = await api("/api/open-url", { method: "POST", body: JSON.stringify({ url: document.getElementById("urlInput").value.trim() }) });
+    const data = await ipc("open:url", { url: document.getElementById("urlInput").value.trim() });
     document.getElementById("browserResult").textContent = JSON.stringify(data, null, 2);
     toast(`เปิดเว็บผ่าน ${data.via}`);
   } catch (e) { toast(e.message); }
 };
 async function runBrowser(payload) {
   try {
-    const data = await api("/api/browser/command", { method: "POST", body: JSON.stringify(payload) });
+    const data = await ipc("browser:command", payload);
     document.getElementById("browserResult").textContent = JSON.stringify(data.result, null, 2);
   } catch (e) {
     document.getElementById("browserResult").textContent = "Error: " + e.message;
@@ -559,13 +529,7 @@ async function runBrowser(payload) {
 document.getElementById("readPageBtn").onclick = () => runBrowser({ action: "read_page" });
 document.getElementById("listTabsBtn").onclick = () => runBrowser({ action: "list_tabs" });
 document.getElementById("scrollDownBtn").onclick = () => runBrowser({ action: "scroll", direction: "down" });
-document.getElementById("quitBtn").onclick = async () => {
-  try {
-    await api("/api/quit", { method: "POST" });
-    toast("กำลังปิดโปรแกรม...");
-    setTimeout(() => window.close(), 220);
-  } catch (e) { toast(e.message); }
-};
+document.getElementById("quitBtn").onclick = () => desktop?.quit();
 
 loadStatus();
 setInterval(loadStatus, 5000);
