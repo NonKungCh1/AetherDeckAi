@@ -50,7 +50,7 @@ class McpClient {
                     "clientInfo",
                     JSONObject()
                         .put("name", "AetherDeckAi")
-                        .put("version", "2.0.0-bata")
+                        .put("version", "2.1.0-bata")
                 )
             val initResp = sendJsonRpc(
                 url = url,
@@ -223,7 +223,7 @@ class McpClient {
                     "clientInfo",
                     JSONObject()
                         .put("name", "AetherDeckAi")
-                        .put("version", "2.0.0-bata")
+                        .put("version", "2.1.0-bata")
                 )
             val initResp = runCatching {
                 sendJsonRpc(url, "initialize", initParams, cleanToken, null)

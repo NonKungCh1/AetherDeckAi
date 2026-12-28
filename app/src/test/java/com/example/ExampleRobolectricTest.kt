@@ -117,11 +117,11 @@ class ExampleRobolectricTest {
     @Test
     fun `update manager compares beta and release versions accurately`() {
         val manager = com.example.data.remote.AppUpdateManager
-        assertEquals(0, manager.compareVersions("2.0.0-bata", "v2.0.0-bata"))
-        assertTrue(manager.compareVersions("2.0.0-bata", "2.0.0") > 0)
-        assertTrue(manager.compareVersions("2.0.0-bata", "2.0.1-bata") > 0)
-        assertTrue(manager.compareVersions("2.0.0-bata", "2.1.0-bata") > 0)
-        assertTrue(manager.compareVersions("2.0.0-bata", "1.9.0-bata") < 0)
-        assertEquals("2.0.0-bata", BuildConfig.VERSION_NAME)
+        assertEquals(0, manager.compareVersions("2.1.0-bata", "v2.1.0-bata"))
+        assertTrue(manager.compareVersions("2.1.0-bata", "2.1.0") > 0)
+        assertTrue(manager.compareVersions("2.1.0-bata", "2.1.1-bata") > 0)
+        assertTrue(manager.compareVersions("2.1.0-bata", "2.2.0-bata") > 0)
+        assertTrue(manager.compareVersions("2.1.0-bata", "2.0.0-bata") < 0)
+        assertEquals("2.1.0-bata", BuildConfig.VERSION_NAME)
     }
 }

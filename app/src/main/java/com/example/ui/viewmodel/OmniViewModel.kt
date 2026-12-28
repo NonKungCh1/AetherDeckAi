@@ -96,6 +96,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
 
     val linuxFiles: StateFlow<List<VirtualFile>> = container.linuxEngine.files
     val previewHtml: StateFlow<String?> = container.linuxEngine.previewHtml
+    val requestedBrowserUrl: StateFlow<String?> = container.linuxEngine.requestedBrowserUrl
 
     private val _activeConversationId = MutableStateFlow<String?>(null)
     val activeConversationId: StateFlow<String?> = _activeConversationId.asStateFlow()
@@ -1652,6 +1653,10 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
 
     fun deleteLinuxFile(path: String) {
         container.linuxEngine.deleteFile(path)
+    }
+
+    fun consumeBrowserUrl() {
+        container.linuxEngine.consumeBrowserUrl()
     }
 
     // --- Preferences & Cloud Sync ---

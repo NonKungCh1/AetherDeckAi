@@ -12,6 +12,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -30,7 +31,8 @@ data class VirtualFile(
 data class CommandExecutionResult(
     val output: String,
     val isError: Boolean,
-    val previewHtml: String? = null
+    val previewHtml: String? = null,
+    val openBrowserUrl: String? = null
 )
 
 class LinuxWorkspaceEngine(private val context: Context? = null) {
@@ -49,6 +51,13 @@ class LinuxWorkspaceEngine(private val context: Context? = null) {
 
     private val _previewHtml = MutableStateFlow<String?>(SAMPLE_DASHBOARD_HTML)
     val previewHtml: StateFlow<String?> = _previewHtml.asStateFlow()
+
+    private val _requestedBrowserUrl = MutableStateFlow<String?>(null)
+    val requestedBrowserUrl: StateFlow<String?> = _requestedBrowserUrl.asStateFlow()
+
+    fun consumeBrowserUrl() {
+        _requestedBrowserUrl.value = null
+    }
 
     init {
         val loaded = loadFilesFromDisk()
@@ -223,10 +232,186 @@ class LinuxWorkspaceEngine(private val context: Context? = null) {
     ): CommandExecutionResult {
         val trimmed = command.trim()
         if (trimmed.isEmpty()) return CommandExecutionResult("", false)
+        val cmdLower = trimmed.substringBefore(' ').lowercase(Locale.US)
+        if (mode != "remote" || remoteUrl.isBlank()) {
+            when (cmdLower) {
+                "curl", "fetch", "wget" -> return executeWebFetch(trimmed)
+                "search", "web" -> return executeWebSearch(trimmed.substringAfter(' ', "").trim())
+                "browse", "open" -> return executeOpenBrowser(trimmed.substringAfter(' ', "").trim())
+            }
+        }
         return if (mode == "remote" && remoteUrl.isNotBlank()) {
             executeRemote(trimmed, remoteUrl, bearerToken)
         } else {
             executeLocalSandbox(trimmed)
+        }
+    }
+
+    private fun normalizeWebTarget(raw: String): String {
+        val trimmed = raw.trim().trim('"', '\'')
+        if (trimmed.isEmpty()) return "https://duckduckgo.com"
+        val lower = trimmed.lowercase(Locale.US)
+        if (lower.startsWith("http://") || lower.startsWith("https://")) return trimmed
+        val looksLikeDomain = !trimmed.contains(' ') &&
+            trimmed.contains('.') &&
+            !trimmed.startsWith('.') &&
+            !trimmed.endsWith('.') &&
+            Regex("^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(/.*)?$").matches(trimmed)
+        return if (looksLikeDomain) {
+            "https://$trimmed"
+        } else {
+            "https://duckduckgo.com/?q=${URLEncoder.encode(trimmed, "UTF-8")}"
+        }
+    }
+
+    private fun executeOpenBrowser(targetArg: String): CommandExecutionResult {
+        val url = normalizeWebTarget(targetArg)
+        _requestedBrowserUrl.value = url
+        return CommandExecutionResult(
+            output = "Opening in AetherBrowser: $url",
+            isError = false,
+            openBrowserUrl = url
+        )
+    }
+
+    private fun stripHtmlToText(html: String): String {
+        return html
+            .replace(Regex("(?is)<(script|style|noscript)[^>]*>.*?</\\1>"), " ")
+            .replace(Regex("(?i)<br\\s*/?>|</p>|</div>|</li>|</h[1-6]>"), "\n")
+            .replace(Regex("<[^>]+>"), " ")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&nbsp;", " ")
+            .replace(Regex("[ \\t]+"), " ")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+    }
+
+    private suspend fun executeWebFetch(command: String): CommandExecutionResult = withContext(Dispatchers.IO) {
+        val parts = command.split(Regex("\\s+")).drop(1)
+        var outputFile: String? = null
+        var rawUrl: String? = null
+        var i = 0
+        while (i < parts.size) {
+            val token = parts[i]
+            when {
+                (token == "-o" || token == "-O") && i + 1 < parts.size -> {
+                    outputFile = parts[i + 1]
+                    i += 2
+                }
+                token.startsWith("-") -> i++
+                rawUrl == null -> {
+                    rawUrl = token
+                    i++
+                }
+                else -> i++
+            }
+        }
+        val target = rawUrl?.let { normalizeWebTarget(it) }
+            ?: return@withContext CommandExecutionResult("usage: curl <https://url> [-o file.html]", true)
+        if (!target.startsWith("http://") && !target.startsWith("https://")) {
+            return@withContext CommandExecutionResult("curl: only http:// and https:// URLs are allowed", true)
+        }
+        try {
+            val req = Request.Builder()
+                .url(target)
+                .header("User-Agent", "AetherDeckAi/2.0 (Android Linux Browser)")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty().take(MAX_WEB_FETCH_CHARS)
+                if (!resp.isSuccessful) {
+                    return@withContext CommandExecutionResult("HTTP ${resp.code} ${resp.message} ($target)", true)
+                }
+                val contentType = resp.header("Content-Type").orEmpty()
+                if (!outputFile.isNullOrBlank()) {
+                    val savedPath = normalizeWorkspacePath(outputFile)
+                        ?: return@withContext CommandExecutionResult("curl: invalid output path '$outputFile'", true)
+                    upsertFile(savedPath, raw)
+                    return@withContext CommandExecutionResult(
+                        "Saved ${raw.length} chars from $target -> $savedPath (HTTP ${resp.code})",
+                        false,
+                        previewHtml = if (savedPath.endsWith(".html", true)) raw else null
+                    )
+                }
+                val previewText = if (contentType.contains("html", true)) {
+                    stripHtmlToText(raw)
+                } else {
+                    raw
+                }.take(3_500)
+                CommandExecutionResult(
+                    output = "HTTP ${resp.code} • $target\n\n$previewText",
+                    isError = false
+                )
+            }
+        } catch (e: Exception) {
+            CommandExecutionResult("curl error: ${e.localizedMessage ?: "network unreachable"}", true)
+        }
+    }
+
+    private suspend fun executeWebSearch(query: String): CommandExecutionResult = withContext(Dispatchers.IO) {
+        if (query.isBlank()) {
+            return@withContext CommandExecutionResult("usage: search <query>", true)
+        }
+        try {
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val apiUrl = "https://api.duckduckgo.com/?q=$encoded&format=json&no_html=1&skip_disambig=1"
+            val req = Request.Builder()
+                .url(apiUrl)
+                .header("User-Agent", "AetherDeckAi/2.0")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext CommandExecutionResult("search error: HTTP ${resp.code}", true)
+                }
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                    ?: return@withContext CommandExecutionResult("search: invalid response", true)
+                val lines = mutableListOf<String>()
+                lines += "Search: $query"
+                val heading = json.optString("Heading").trim()
+                val abstractText = json.optString("AbstractText").trim()
+                val abstractUrl = json.optString("AbstractURL").trim()
+                if (abstractText.isNotBlank()) {
+                    lines += ""
+                    if (heading.isNotBlank()) lines += "[$heading]"
+                    lines += abstractText
+                    if (abstractUrl.isNotBlank()) lines += abstractUrl
+                }
+                val related = json.optJSONArray("RelatedTopics")
+                var count = 0
+                if (related != null) {
+                    for (i in 0 until related.length()) {
+                        if (count >= 6) break
+                        val item = related.optJSONObject(i) ?: continue
+                        val text = item.optString("Text").trim()
+                        val firstUrl = item.optString("FirstURL").trim()
+                        if (text.isNotBlank()) {
+                            if (count == 0) lines += ""
+                            count++
+                            lines += "$count. $text"
+                            if (firstUrl.isNotBlank()) lines += "   $firstUrl"
+                        }
+                    }
+                }
+                val browseUrl = "https://duckduckgo.com/?q=$encoded"
+                if (abstractText.isBlank() && count == 0) {
+                    lines += ""
+                    lines += "No instant summary returned. Opening full web results in AetherBrowser..."
+                    lines += "Tip: use 'browse $query' to view live results in the Browser tab."
+                    _requestedBrowserUrl.value = browseUrl
+                    return@withContext CommandExecutionResult(lines.joinToString("\n"), false, openBrowserUrl = browseUrl)
+                }
+                lines += ""
+                lines += "Tip: run 'browse $query' for full page results."
+                CommandExecutionResult(lines.joinToString("\n"), false)
+            }
+        } catch (e: Exception) {
+            CommandExecutionResult("search error: ${e.localizedMessage ?: "network unreachable"}", true)
         }
     }
 
@@ -298,6 +483,9 @@ class LinuxWorkspaceEngine(private val context: Context? = null) {
                   whoami             Current workspace user
                   date               Current timestamp
                   git status         Workspace file count summary
+                  search <query>     Search the web (DuckDuckGo summary)
+                  browse <url|query> Open website/search in AetherBrowser
+                  curl <url> [-o f]  Fetch URL text or save HTML to /workspace
                   demo               Regenerate demo.html dashboard preview
                   clear              Clear terminal output
                 (Connect a Remote Linux Mint PC in Settings for full bash/apt/python/node.)
@@ -402,6 +590,7 @@ class LinuxWorkspaceEngine(private val context: Context? = null) {
     companion object {
         const val LINUX_MINT_EDITION_URL = "https://www.linuxmint.com/edition.php?id=329"
         private const val MAX_PERSISTED_READ_BYTES = 512L * 1024L
+        private const val MAX_WEB_FETCH_CHARS = 200_000
         private const val MAX_WORKSPACE_FILES = 100
         private val GENERAL_FILE_KEYWORDS = listOf(
             "ไฟล์", "อ่านไฟล์", "โฟลเดอร์", "โค้ด", "เว็บ", "เว็บไซต์", "โปรเจกต์", "หน้าเว็บ",

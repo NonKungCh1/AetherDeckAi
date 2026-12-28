@@ -92,7 +92,7 @@
       relEyebrow: "บันทึกการอัปเดต",
       relTitle: "ประวัติเวอร์ชันและไฟล์ดาวน์โหลด",
       relDefaultNotes:
-        "อัปเดตเป็น 2.0.0-bata: ปรับปรุงกลุ่มโมเดล AI ให้ปรึกษากันทีละรอบแบบเห็นคำตอบของกันและกัน, อ่านไฟล์ในโฟลเดอร์และ /workspace ถาวรได้จริง (พร้อมบันทึกโค้ดเว็บอัตโนมัติ), แก้หน้าเชื่อม MCP (GitHub/Supabase/Vercel) ให้ใช้หน้าสร้างและวาง Token ได้จริง และเพิ่มการ์ดข้อมูล Linux Mint (id=329) พร้อมเชื่อมต่อ Remote PC",
+        "อัปเดตเป็น 2.1.0-bata: เพิ่มเว็บเบราว์เซอร์ AetherBrowser ในตัว Linux (ค้นหาเว็บผ่าน DuckDuckGo, ทางลัดเอกสาร และกด \"บันทึกให้ AI อ่าน\" เก็บลง /workspace ได้ทันที), เพิ่มคำสั่ง search / browse / curl ใน Terminal, รองรับ ApkStart v0.6.7 บน Windows และตัวช่วยสร้าง MCP แบบกำหนดเอง",
       insEyebrow: "คู่มือการติดตั้ง",
       insTitle: "ติดตั้ง APK บน Android ใน 3 ขั้นตอน",
       step1Title: "ดาวน์โหลดไฟล์ APK",
@@ -179,7 +179,7 @@
       relEyebrow: "Changelog",
       relTitle: "Release history & downloads",
       relDefaultNotes:
-        "Updated to 2.0.0-bata: sequential multi-round AI group discussion, real persistent /workspace and folder/zip file reading with automatic web file saving, fixed MCP token connect flows (GitHub/Supabase/Vercel), and Linux Mint (id=329) info with Remote PC bridge.",
+        "Updated to 2.1.0-bata: built-in AetherBrowser inside Linux workspace & Desktop OS (DuckDuckGo search, quick bookmarks, and Save for AI into /workspace), terminal search/browse/curl commands, ApkStart v0.6.7 compatibility, and Smart Custom MCP creator.",
       insEyebrow: "Install Guide",
       insTitle: "Install Android APK in 3 steps",
       step1Title: "Download the APK",
@@ -443,7 +443,7 @@
   }
 
   function applyFallbackRelease() {
-    const version = cfg.currentVersion || "2.0.0-bata";
+    const version = cfg.currentVersion || "2.1.0-bata";
     const apkFile = cfg.apkFileName || `AetherDeckAi-${version}.apk`;
     setText("heroVersionBadge", `v${version} • Android APK`);
     setText("heroReleaseCount", `v${version.split("-")[0]}`);

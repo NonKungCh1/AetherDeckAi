@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Minimize
 import androidx.compose.material.icons.outlined.Navigation
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Terminal
@@ -112,7 +113,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class DesktopAppWindow {
-    TERMINAL, FILES, EDITOR, PREVIEW
+    TERMINAL, FILES, EDITOR, PREVIEW, BROWSER
 }
 
 @Composable
@@ -269,17 +270,21 @@ fun LinuxDesktopEnvironment(
     previewHtml: String?,
     isRunningCmd: Boolean,
     isRemoteMode: Boolean = false,
+    requestedBrowserUrl: String? = null,
+    onConsumeBrowserUrl: () -> Unit = {},
     onRunCommand: (String) -> Unit,
     onSaveFile: (String, String) -> Unit,
     onPreviewHtml: (String) -> Unit,
     onToggleMode: () -> Unit = {},
     onConfigureRemote: () -> Unit = {},
     onOpenMintPage: () -> Unit = {},
+    onOpenExternalUrl: (String) -> Unit = {},
     onOpenDrawer: () -> Unit = {},
     onExitToTerminal: () -> Unit,
     onUninstallDesktop: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val isThai = LocalAppLanguage.current == AppLanguage.TH
     val scope = rememberCoroutineScope()
 
     var openWindows by remember { mutableStateOf(listOf(DesktopAppWindow.TERMINAL)) }
@@ -325,6 +330,12 @@ fun LinuxDesktopEnvironment(
         if (!openWindows.contains(app)) openWindows = openWindows + app
         activeWindow = app
         showStartMenu = false
+    }
+
+    LaunchedEffect(requestedBrowserUrl) {
+        if (!requestedBrowserUrl.isNullOrBlank()) {
+            openApp(DesktopAppWindow.BROWSER)
+        }
     }
 
     fun closeApp(app: DesktopAppWindow) {
@@ -485,6 +496,9 @@ fun LinuxDesktopEnvironment(
             DesktopIconTile(Icons.Outlined.Web, strings.desktopAppPreview, TerminalEmerald) {
                 openApp(DesktopAppWindow.PREVIEW)
             }
+            DesktopIconTile(Icons.Outlined.Public, if (isThai) "เว็บ" else "Browser", Color(0xFF34D399)) {
+                openApp(DesktopAppWindow.BROWSER)
+            }
         }
 
         // Top-right Mode Badge + AI Control Button
@@ -559,8 +573,8 @@ fun LinuxDesktopEnvironment(
             } else {
                 Modifier
                     .offset { IntOffset(dragX.roundToInt(), dragY.roundToInt()) }
-                    .fillMaxWidth(0.82f)
-                    .height(320.dp)
+                    .fillMaxWidth(0.84f)
+                    .height(if (activeWindow == DesktopAppWindow.BROWSER) 460.dp else 320.dp)
                     .align(Alignment.Center)
                     .pointerInput(Unit) {
                         detectDragGestures { change, dragAmount ->
@@ -597,6 +611,7 @@ fun LinuxDesktopEnvironment(
                                 DesktopAppWindow.FILES -> Icons.Outlined.Folder to strings.desktopAppFiles
                                 DesktopAppWindow.EDITOR -> Icons.Outlined.Code to editingFilePath.substringAfterLast('/')
                                 DesktopAppWindow.PREVIEW -> Icons.Outlined.Web to strings.desktopAppPreview
+                                DesktopAppWindow.BROWSER -> Icons.Outlined.Public to (if (isThai) "AetherBrowser" else "Browser")
                             }
                             Icon(icon, null, tint = SkyCyan, modifier = Modifier.size(16.dp))
                             Text(
@@ -746,6 +761,17 @@ fun LinuxDesktopEnvironment(
                                     }
                                 }
                             }
+
+                            DesktopAppWindow.BROWSER -> {
+                                InAppLinuxBrowser(
+                                    initialUrl = requestedBrowserUrl,
+                                    onSavePageToWorkspace = onSaveFile,
+                                    onOpenExternalUrl = onOpenExternalUrl,
+                                    onUrlConsumed = onConsumeBrowserUrl,
+                                    compact = true,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
                     }
                 }
@@ -864,6 +890,7 @@ fun LinuxDesktopEnvironment(
                     StartMenuRow(Icons.Outlined.Folder, strings.desktopAppFiles) { openApp(DesktopAppWindow.FILES) }
                     StartMenuRow(Icons.Outlined.Code, strings.desktopAppEditor) { openApp(DesktopAppWindow.EDITOR) }
                     StartMenuRow(Icons.Outlined.Web, strings.desktopAppPreview) { openApp(DesktopAppWindow.PREVIEW) }
+                    StartMenuRow(Icons.Outlined.Public, if (isThai) "AetherBrowser (ค้นหาเว็บ)" else "AetherBrowser (Web)", tint = TerminalEmerald) { openApp(DesktopAppWindow.BROWSER) }
                     HorizontalDivider(color = Color(0xFF243040))
                     StartMenuRow(Icons.Outlined.Cloud, if (isRemoteMode) strings.modeLocalSandbox else strings.modeRemoteLinux, tint = SkyCyan) {
                         showStartMenu = false
@@ -945,7 +972,10 @@ fun LinuxDesktopEnvironment(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState())
                 ) {
                     // Start button
                     IconButton(
@@ -965,6 +995,9 @@ fun LinuxDesktopEnvironment(
                     }
                     TaskbarIcon(Icons.Outlined.Web, strings.desktopAppPreview, openWindows.contains(DesktopAppWindow.PREVIEW), activeWindow == DesktopAppWindow.PREVIEW) {
                         openApp(DesktopAppWindow.PREVIEW)
+                    }
+                    TaskbarIcon(Icons.Outlined.Public, if (isThai) "เว็บเบราว์เซอร์" else "Browser", openWindows.contains(DesktopAppWindow.BROWSER), activeWindow == DesktopAppWindow.BROWSER) {
+                        openApp(DesktopAppWindow.BROWSER)
                     }
                 }
 

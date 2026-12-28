@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Web
@@ -72,6 +73,8 @@ import com.example.data.local.LinuxLogEntity
 import com.example.data.local.OmniPrefs
 import com.example.data.remote.LinuxWorkspaceEngine
 import com.example.data.remote.VirtualFile
+import com.example.i18n.AppLanguage
+import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -96,18 +99,31 @@ fun LinuxWorkspaceScreen(
     onSaveFile: (String, String) -> Unit,
     onDeleteFile: (String) -> Unit = {},
     onSetDesktopInstalled: (Boolean) -> Unit,
+    requestedBrowserUrl: String? = null,
+    onConsumeBrowserUrl: () -> Unit = {},
     onOpenExternalUrl: (String) -> Unit = {},
     onOpenDrawer: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
+    val isThai = LocalAppLanguage.current == AppLanguage.TH
     // If Desktop Mode is already installed, default straight to full-screen computer desktop!
     var selectedTab by remember(initialTab, prefs.desktopInstalled) {
         mutableIntStateOf(if (prefs.desktopInstalled && initialTab == 0) 3 else initialTab)
     }
+    var activeBrowserUrl by remember { mutableStateOf<String?>(null) }
     var commandInput by remember { mutableStateOf("") }
     var showRemoteDialog by remember { mutableStateOf(false) }
     var inspectingFile by remember { mutableStateOf<VirtualFile?>(null) }
     val isRemote = prefs.linuxMode == "remote"
+
+    LaunchedEffect(requestedBrowserUrl) {
+        if (!requestedBrowserUrl.isNullOrBlank()) {
+            activeBrowserUrl = requestedBrowserUrl
+            if (selectedTab != 3) {
+                selectedTab = 4
+            }
+        }
+    }
 
     // FULL-SCREEN WINDOWS-STYLE LINUX DESKTOP (no bulky phone headers/tabs!)
     if (selectedTab == 3 && prefs.desktopInstalled) {
@@ -118,12 +134,18 @@ fun LinuxWorkspaceScreen(
                 previewHtml = previewHtml,
                 isRunningCmd = isRunning,
                 isRemoteMode = isRemote,
+                requestedBrowserUrl = activeBrowserUrl,
+                onConsumeBrowserUrl = {
+                    activeBrowserUrl = null
+                    onConsumeBrowserUrl()
+                },
                 onRunCommand = onRunCommand,
                 onSaveFile = onSaveFile,
                 onPreviewHtml = onPreviewFile,
                 onToggleMode = { onSetMode(if (isRemote) "local" else "remote") },
                 onConfigureRemote = { showRemoteDialog = true },
                 onOpenMintPage = { onOpenExternalUrl(LinuxWorkspaceEngine.LINUX_MINT_EDITION_URL) },
+                onOpenExternalUrl = onOpenExternalUrl,
                 onOpenDrawer = onOpenDrawer,
                 onExitToTerminal = { selectedTab = 0 },
                 onUninstallDesktop = {
@@ -191,6 +213,14 @@ fun LinuxWorkspaceScreen(
                         accent = SkyCyan,
                         testTag = "linux_tab_preview",
                         onClick = { selectedTab = 2 }
+                    )
+                    MonitorTabPill(
+                        label = if (isThai) "เว็บ" else "Browser",
+                        icon = Icons.Outlined.Public,
+                        selected = selectedTab == 4,
+                        accent = TerminalEmerald,
+                        testTag = "linux_tab_browser",
+                        onClick = { selectedTab = 4 }
                     )
                     MonitorTabPill(
                         label = strings.desktopTab,
@@ -318,6 +348,14 @@ fun LinuxWorkspaceScreen(
                                         selectedTab = 2
                                     },
                                     label = { Text(strings.quickCmdDemoHtml, style = MaterialTheme.typography.labelSmall) }
+                                )
+                                AssistChip(
+                                    onClick = { selectedTab = 4 },
+                                    label = { Text(if (isThai) "เปิดเบราว์เซอร์" else "browser", style = MaterialTheme.typography.labelSmall) }
+                                )
+                                AssistChip(
+                                    onClick = { onRunCommand("search Linux Mint") },
+                                    label = { Text("search", style = MaterialTheme.typography.labelSmall) }
                                 )
                             }
                         }
@@ -453,6 +491,19 @@ fun LinuxWorkspaceScreen(
                             onConfigureRemote = { showRemoteDialog = true }
                         )
                     }
+                }
+
+                4 -> {
+                    InAppLinuxBrowser(
+                        initialUrl = activeBrowserUrl,
+                        onSavePageToWorkspace = onSaveFile,
+                        onOpenExternalUrl = onOpenExternalUrl,
+                        onUrlConsumed = {
+                            activeBrowserUrl = null
+                            onConsumeBrowserUrl()
+                        },
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    )
                 }
             }
         }

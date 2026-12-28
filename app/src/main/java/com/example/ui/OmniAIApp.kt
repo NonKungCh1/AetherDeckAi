@@ -118,6 +118,7 @@ fun OmniAIApp(viewModel: OmniViewModel) {
     val linuxLogs by viewModel.linuxLogs.collectAsStateWithLifecycle()
     val linuxFiles by viewModel.linuxFiles.collectAsStateWithLifecycle()
     val previewHtml by viewModel.previewHtml.collectAsStateWithLifecycle()
+    val requestedBrowserUrl by viewModel.requestedBrowserUrl.collectAsStateWithLifecycle()
     val isStreaming by viewModel.isStreaming.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val isRunningLinux by viewModel.isRunningLinux.collectAsStateWithLifecycle()
@@ -618,6 +619,8 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         onSaveFile = viewModel::saveCodeToLinuxFile,
                                         onDeleteFile = viewModel::deleteLinuxFile,
                                         onSetDesktopInstalled = viewModel::setDesktopInstalled,
+                                        requestedBrowserUrl = requestedBrowserUrl,
+                                        onConsumeBrowserUrl = viewModel::consumeBrowserUrl,
                                         onOpenExternalUrl = viewModel::openExternalUrl,
                                         onOpenDrawer = { scope.launch { drawerState.open() } }
                                     )
