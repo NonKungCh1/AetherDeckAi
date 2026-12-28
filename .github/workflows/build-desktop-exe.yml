@@ -2,9 +2,6 @@ name: Build AetherDeckAi Desktop EXE
 
 on:
   push:
-    paths:
-      - "desktop/**"
-      - ".github/workflows/build-desktop-exe.yml"
   workflow_dispatch:
 
 permissions:
