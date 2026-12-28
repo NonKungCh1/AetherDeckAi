@@ -153,6 +153,52 @@ async function main() {
     const outExe = path.join(RELEASE_DIR, EXE_NAME);
     fs.copyFileSync(baseNodeExe, outExe);
 
+function stripPeSignature(exePath) {
+  const buf = fs.readFileSync(exePath);
+  if (buf[0] !== 0x4d || buf[1] !== 0x5a) return false;
+  const peOff = buf.readUInt32LE(0x3c);
+  if (buf.subarray(peOff, peOff + 4).toString("ascii") !== "PE\0\0") return false;
+  const optOff = peOff + 24;
+  const magic = buf.readUInt16LE(optOff);
+  if (magic !== 0x020b) return false; // PE32+ (x86_64)
+  const numDirs = buf.readUInt32LE(optOff + 108);
+  if (numDirs <= 4) return false;
+  const secDirOff = optOff + 112 + 4 * 8;
+  const certOff = buf.readUInt32LE(secDirOff);
+  const certSize = buf.readUInt32LE(secDirOff + 4);
+  if (certOff > 0 && certSize > 0 && certOff + certSize === buf.length) {
+    buf.writeUInt32LE(0, secDirOff);
+    buf.writeUInt32LE(0, secDirOff + 4);
+    fs.writeFileSync(exePath, buf.subarray(0, certOff));
+    return true;
+  }
+  return false;
+}
+
+function updatePeChecksum(exePath) {
+  const buf = fs.readFileSync(exePath);
+  const peOff = buf.readUInt32LE(0x3c);
+  const checksumOff = peOff + 24 + 64;
+  buf.writeUInt32LE(0, checksumOff);
+  let sum = 0;
+  for (let i = 0; i + 1 < buf.length; i += 2) {
+    sum += buf.readUInt16LE(i);
+    sum = (sum & 0xffffffff) + Math.floor(sum / 0x100000000);
+  }
+  if (buf.length % 2 === 1) {
+    sum += buf[buf.length - 1];
+  }
+  sum = (sum & 0xffff) + (sum >>> 16);
+  sum = (sum & 0xffff) + (sum >>> 16);
+  const finalChecksum = (sum + buf.length) >>> 0;
+  buf.writeUInt32LE(finalChecksum, checksumOff);
+  fs.writeFileSync(exePath, buf);
+}
+
+    if (stripPeSignature(outExe)) {
+      console.log("Stripped upstream Node.js Authenticode signature (clean unsigned PE before injection).");
+    }
+
     console.log("Injecting SEA blob into Windows executable via postject...");
     const postjectArgs = [
       "--yes",
@@ -171,7 +217,7 @@ async function main() {
       execFileSync("npx", postjectArgs, { stdio: "inherit" });
     }
 
-    // Verify valid Windows PE ("MZ") header
+    // Verify valid Windows PE ("MZ") header and update PE checksum
     const fd = fs.openSync(outExe, "r");
     const magic = Buffer.alloc(2);
     fs.readSync(fd, magic, 0, 2, 0);
@@ -179,6 +225,7 @@ async function main() {
     if (magic[0] !== 0x4d || magic[1] !== 0x5a) {
       throw new Error("Generated file does not have a valid Windows PE (MZ) header!");
     }
+    updatePeChecksum(outExe);
 
     // Keep raw .exe in release/ for GitHub Releases, and place a ~32MB zipped .exe in docs/downloads/
     // so GitHub/Pages pushes never drop the 84MB uncompressed binary.
