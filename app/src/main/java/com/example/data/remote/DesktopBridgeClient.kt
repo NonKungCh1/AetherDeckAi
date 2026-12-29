@@ -33,7 +33,7 @@ data class SyncedProviderPayload(
 
 object DesktopBridgeClient {
     private const val DEFAULT_PORT = 4789
-    private const val MOBILE_VERSION = "2.3.2-bata"
+    private const val MOBILE_VERSION = "2.4.0-bata"
     private const val MAX_SYNC_MODELS = 1000
 
     private val httpClient = OkHttpClient.Builder()

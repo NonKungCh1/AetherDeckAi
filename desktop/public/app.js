@@ -173,8 +173,8 @@
   function isLikelyFree(modelId, provider) {
     const low = String(modelId || "").toLowerCase();
     if (provider === "ollama") return true;
-    if (low.includes(":free") || low.includes("(free)") || low.endsWith("-free")) return true;
-    if (provider === "gemini" && (low.includes("flash") || low.includes("gemma"))) return true;
+    if (low.includes(":free") || low.includes("(free)") || low.endsWith("-free") || low === "big-pickle") return true;
+    if ((provider === "gemini" || provider === "antigravity") && (low.includes("flash") || low.includes("gemma"))) return true;
     if (provider === "groq" && (low.includes("llama") || low.includes("gemma") || low.includes("qwen") || low.includes("mixtral"))) return true;
     return false;
   }
@@ -255,8 +255,38 @@
       });
     }
 
+    const catalogProviders = Array.isArray(state.status.catalogProviders) ? state.status.catalogProviders : [];
+    catalogProviders.forEach((p) => {
+      const details = Array.isArray(p.modelDetails) && p.modelDetails.length > 0
+        ? p.modelDetails
+        : (p.models || []).map((id) => ({ id, isFree: isLikelyFree(id, p.providerType) }));
+      const filtered = details.filter((m) => {
+        if (state.modelFreeOnly && !m.isFree) return false;
+        if (q && !`${p.name} ${p.providerType} ${m.id}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      if (filtered.length === 0) return;
+      listEl.appendChild(el("div", "model-group-label", `${p.name} (${filtered.length})`));
+      filtered.forEach((m) => {
+        const isActive = state.aiConfig.provider === p.providerType && state.aiConfig.model === m.id;
+        addOption(m.id, m.isFree, isActive, async () => {
+          try {
+            const res = await bridge.invoke("ai:selectModel", { providerId: p.id, provider: p.providerType, baseUrl: p.baseUrl, model: m.id });
+            state.status = res.status || state.status;
+            state.aiConfig = { provider: res.provider, baseUrl: res.baseUrl, model: res.model, hasApiKey: res.hasApiKey, apiKeyPreview: res.apiKeyPreview };
+            document.getElementById("modelPickerPopover").classList.add("hidden");
+            renderBadges();
+            renderWelcome();
+            toast(`เปลี่ยนเป็น ${p.name} · ${m.id}`);
+          } catch (err) {
+            toast(err.message, true);
+          }
+        });
+      });
+    });
+
     if (totalShown === 0) {
-      listEl.appendChild(el("div", "conv-empty", "ยังไม่มีโมเดล — กด ↻ เพื่อดึงจาก API Key หรือกด Sync จากแอปมือถือ"));
+      listEl.appendChild(el("div", "conv-empty", "ไม่พบโมเดลที่ค้นหา — กด ↻ เพื่อดึงจาก API Key หรือกด Sync จากแอปมือถือ"));
     }
     hintEl.textContent = `ซิงก์จากมือถือ ${state.status.syncedModelCount || 0} โมเดล`;
   }
@@ -643,7 +673,7 @@
     document.getElementById("settingDisplayName").value = state.status.displayName || "";
     document.getElementById("settingAccountEmail").value = state.status.accountEmail || "";
     document.getElementById("settingUpdateUrl").value = state.status.updateSourceUrl || "";
-    document.getElementById("desktopVersionBadge").textContent = `v${state.status.version || "1.0.2-bata"}`;
+    document.getElementById("desktopVersionBadge").textContent = `v${state.status.version || "1.0.3-bata"}`;
     document.getElementById("settingAiProvider").value = state.aiConfig.provider || "ollama";
     document.getElementById("settingAiModel").value = state.aiConfig.model || "";
     document.getElementById("settingAiBaseUrl").value = state.aiConfig.baseUrl || "";

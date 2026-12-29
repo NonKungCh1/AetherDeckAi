@@ -1,7 +1,7 @@
 {
   "name": "aetherdeckai-desktop",
-  "version": "1.0.2-bata",
-  "description": "AetherDeckAi Desktop (1.0.2-bata) - Native Electron AI IDE & PC bridge (no WebApp, no Edge/Chrome wrapper).",
+  "version": "1.0.3-bata",
+  "description": "AetherDeckAi Desktop (1.0.3-bata) - Native Electron AI IDE & PC bridge (no WebApp, no Edge/Chrome wrapper).",
   "type": "module",
   "main": "electron-main.cjs",
   "scripts": {
@@ -28,13 +28,15 @@
     },
     "asarUnpack": [
       "server.mjs",
-      "mcp-catalog.mjs"
+      "mcp-catalog.mjs",
+      "opencode-catalog.mjs"
     ],
     "files": [
       "electron-main.cjs",
       "preload.cjs",
       "server.mjs",
       "mcp-catalog.mjs",
+      "opencode-catalog.mjs",
       "public/**/*",
       "assets/**/*",
       "package.json"

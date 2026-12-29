@@ -41,6 +41,15 @@ abstract class OmniDatabase : RoomDatabase() {
                     if (missing.isNotEmpty()) {
                         providerDao().upsertAll(missing)
                     }
+                    existingProviders.forEach { existing ->
+                        val catalog = ModelCatalog.catalogForProvider(existing.id)
+                        if (catalog.isNotEmpty()) {
+                            val merged = ModelCatalog.mergeCsv(existing.availableModelsCsv, catalog)
+                            if (merged != existing.availableModelsCsv) {
+                                providerDao().upsert(existing.copy(availableModelsCsv = merged))
+                            }
+                        }
+                    }
                     existingProviders.firstOrNull { it.id == "gemini" }?.let { gemini ->
                         val deprecated = setOf("gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash")
                         val needsUpgrade = gemini.defaultModel in deprecated ||
@@ -52,7 +61,7 @@ abstract class OmniDatabase : RoomDatabase() {
                                 gemini.copy(
                                     baseUrl = fresh.baseUrl,
                                     defaultModel = if (gemini.defaultModel in deprecated) fresh.defaultModel else gemini.defaultModel,
-                                    availableModelsCsv = fresh.availableModelsCsv
+                                    availableModelsCsv = ModelCatalog.mergeCsv(fresh.availableModelsCsv, ModelCatalog.GEMINI_MODELS)
                                 )
                             )
                         }

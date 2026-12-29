@@ -1363,8 +1363,11 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             val status = modelsRes.fold(
                 onSuccess = { liveModels ->
                     if (liveModels.isNotEmpty()) {
+                        val mergedModels = (liveModels + com.example.data.local.ModelCatalog.catalogForProvider(provider.id))
+                            .distinct()
+                            .take(com.example.data.remote.AiClient.MAX_FETCHED_MODELS)
                         val currentDefault = provider.defaultModel
-                        val bestDefault = if (currentDefault in liveModels) currentDefault else liveModels.first()
+                        val bestDefault = if (currentDefault in mergedModels) currentDefault else mergedModels.first()
                         val cleanBase = if (provider.providerType == "gemini") {
                             container.aiClient.normalizeGeminiBaseUrl(provider.baseUrl)
                         } else {
@@ -1374,17 +1377,17 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                             provider.copy(
                                 baseUrl = cleanBase,
                                 defaultModel = bestDefault,
-                                availableModelsCsv = liveModels.take(com.example.data.remote.AiClient.MAX_FETCHED_MODELS).joinToString(",")
+                                availableModelsCsv = mergedModels.joinToString(",")
                             )
                         )
                         val p = prefs.value
-                        if (p.selectedProviderId == provider.id && p.selectedModelId !in liveModels) {
+                        if (p.selectedProviderId == provider.id && p.selectedModelId !in mergedModels) {
                             container.preferences.setSelectedModel(provider.id, bestDefault)
                         }
                         if (_desktopBridgeStatus.value?.ok == true) {
                             syncAiModelsToDesktop(includeApiKey = false, silent = true)
                         }
-                        TestStatus.Success("OK • ${liveModels.size} models")
+                        TestStatus.Success("OK • ${mergedModels.size} models")
                     } else {
                         TestStatus.Success("OK")
                     }

@@ -2,17 +2,17 @@
   "appName": "AetherDeckAi",
   "updatedAt": "2026-12-29",
   "android": {
-    "version": "2.3.2-bata",
-    "downloadUrl": "./downloads/AetherDeckAi-2.3.2-bata.apk",
+    "version": "2.4.0-bata",
+    "downloadUrl": "./downloads/AetherDeckAi-2.4.0-bata.apk",
     "pageUrl": "./",
-    "notes": "AetherDeckAi 2.3.2-bata for Android: Pulls ALL models (up to 1000, paginated) including OpenCode 148+, adds FREE filter & badges inside the Chat model picker, adds PC Mode pill next to Cloud, cross-version PC pairing, and remote HTTPS tunnel support (Cloudflare/Tailscale/ngrok).",
+    "notes": "AetherDeckAi 2.4.0-bata for Android: Added ALL 148 OpenCode models (10 FREE models accurately badged), merged matching models across every provider (OpenAI, Anthropic, Gemini, Antigravity, DeepSeek, Grok, Qwen, Kimi) even when names overlap, stopped filtering out OpenCode audio/video/image/embed models, and preserved catalog models during API refresh.",
     "sizeBytes": 31858808
   },
   "windows": {
-    "version": "1.0.2-bata",
-    "downloadUrl": "./downloads/AetherDeckAi-Desktop-1.0.2-bata.zip",
+    "version": "1.0.3-bata",
+    "downloadUrl": "./downloads/AetherDeckAi-Desktop-1.0.3-bata.zip",
     "pageUrl": "./",
-    "notes": "AetherDeckAi Desktop 1.0.2-bata: Fixed NSIS Setup build failure (MUI_HEADER_TEXT not found before MUI2.nsh), hardened 6-page installer dialogs & silent upgrade handling, fixed findstr Temp check, and cleaned package description.",
-    "sizeBytes": 876587
+    "notes": "AetherDeckAi Desktop 1.0.3-bata: Added ALL 148 OpenCode models + full cross-provider built-in catalog directly in the Desktop model picker (10 FREE models accurately badged), stopped excluding OpenCode media/embed models, fixed NSIS Setup installer build (MUI_HEADER_TEXT error), and hardened UTF-8 BOM + CRLF installer.nsh.",
+    "sizeBytes": 879328
   }
 }

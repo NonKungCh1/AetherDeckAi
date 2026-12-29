@@ -4,6 +4,7 @@ import com.example.data.local.AttachmentKind
 import com.example.data.local.AttachmentManager
 import com.example.data.local.ChatAttachment
 import com.example.data.local.MessageEntity
+import com.example.data.local.ModelCatalog
 import com.example.data.local.ProviderConfigEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -318,7 +319,7 @@ class AiClient {
                     extracted.forEach { entry ->
                         val id = entry.id
                         if (id.isBlank()) return@forEach
-                        if (excluded.any { id.contains(it, ignoreCase = true) }) return@forEach
+                        if (!isOpenCode && excluded.any { id.contains(it, ignoreCase = true) }) return@forEach
                         if (isFreeModel(providerType, rawBase, id, entry.pricing, entry.cost, entry.explicitFree)) {
                             freeIds.add(id)
                         }
@@ -531,7 +532,7 @@ class AiClient {
             if (typeLow == "ollama") return true
             if (idLow.contains(":free") || idLow.endsWith("-free") || idLow.endsWith("_free") ||
                 idLow.contains("(free)") || idLow.contains("/free") || idLow == "big-pickle" ||
-                idLow == "gpt-5-nano" || idLow == "grok-code"
+                idLow == "grok-code"
             ) return true
             if (isZeroPrice(pricing, listOf("prompt", "completion")) ||
                 isZeroPrice(pricing, listOf("input", "output")) ||
@@ -539,15 +540,7 @@ class AiClient {
             ) return true
             if (typeLow == "gemini" && (idLow.contains("flash") || idLow.startsWith("gemma"))) return true
             if (typeLow == "groq" && (idLow.contains("llama") || idLow.contains("gemma") || idLow.contains("qwen") || idLow.contains("mixtral") || idLow.contains("deepseek"))) return true
-            if (urlLow.contains("opencode.ai") && (
-                    idLow.contains("free") ||
-                        idLow.contains("big-pickle") ||
-                        idLow.contains("gpt-5-nano") ||
-                        idLow.contains("mimo-") ||
-                        idLow.contains("nemotron-") ||
-                        idLow.contains("trinity-")
-                    )
-            ) return true
+            if (urlLow.contains("opencode.ai") && idLow in ModelCatalog.OPENCODE_FREE_MODELS) return true
             return false
         }
     }

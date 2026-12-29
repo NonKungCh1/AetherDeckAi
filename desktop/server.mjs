@@ -6,8 +6,9 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { MCP_PRESETS, MCP_CATEGORIES } from "./mcp-catalog.mjs";
+import { OPENCODE_ALL_MODELS, OPENCODE_FREE_MODEL_IDS, PROVIDER_CATALOG_LIST } from "./opencode-catalog.mjs";
 
-export const VERSION = "1.0.2-bata";
+export const VERSION = "1.0.3-bata";
 const PORT = Number(process.env.PORT || 4789);
 const HOST = process.env.HOST || "0.0.0.0";
 
@@ -536,14 +537,26 @@ function isFreeModelEntry(id, provider, pricing, meta = null) {
   if (meta && (meta.free === true || meta.is_free === true || meta.isFree === true || String(meta.tier || "").toLowerCase() === "free")) return true;
   if (provider === "ollama") return true;
   if (low.includes(":free") || low.includes("(free)") || low.endsWith("-free") || low.endsWith("_free") || low.includes("/free") ||
-      low === "big-pickle" || low === "gpt-5-nano" || low === "grok-code") return true;
+      low === "big-pickle" || low === "grok-code") return true;
   if (isZeroPriceObj(pricing, ["prompt", "completion"]) ||
       isZeroPriceObj(pricing, ["input", "output"]) ||
       isZeroPriceObj(meta?.cost, ["input", "output"])) return true;
   if ((provider === "gemini" || provider === "antigravity") && (low.includes("flash") || low.includes("gemma"))) return true;
   if (provider === "groq" && (low.includes("llama") || low.includes("gemma") || low.includes("qwen") || low.includes("mixtral") || low.includes("deepseek"))) return true;
-  if (provider === "opencode" && (low.includes("free") || low.includes("big-pickle") || low.includes("gpt-5-nano") || low.includes("mimo-") || low.includes("nemotron-") || low.includes("trinity-"))) return true;
+  if (provider === "opencode" && OPENCODE_FREE_MODEL_IDS.has(low)) return true;
   return false;
+}
+
+function getCatalogProvidersSnapshot() {
+  return PROVIDER_CATALOG_LIST.map((p) => ({
+    id: p.id,
+    name: p.name,
+    providerType: p.providerType,
+    baseUrl: p.baseUrl,
+    defaultModel: p.defaultModel,
+    models: p.models,
+    modelDetails: p.models.map((id) => ({ id, isFree: isFreeModelEntry(id, p.providerType, null) }))
+  }));
 }
 
 function sanitizeSyncedProvider(p) {
@@ -944,6 +957,7 @@ function getStatusSnapshot(includeToken = false) {
     auth: getAuthSummary(),
     ai: getAiSummary(),
     syncedProviders: (config.syncedProviders || []).map(sanitizeSyncedProvider),
+    catalogProviders: getCatalogProvidersSnapshot(),
     syncedActiveProviderId: config.syncedActiveProviderId || "",
     syncedActiveModelId: config.syncedActiveModelId || "",
     syncedAt: config.syncedAt || 0,
@@ -1680,7 +1694,8 @@ export async function fetchLiveModels(payload = {}) {
 
   let models = [];
   const excluded = ["embedding", "embed-", "whisper", "tts-", "-tts", "dall-e", "moderation", "imagen", "veo-", "sora"];
-  const keepChatModel = (id) => id && !excluded.some((ex) => id.toLowerCase().includes(ex));
+  const isOpenCodeReq = provider === "opencode" || baseUrl.includes("opencode.ai");
+  const keepChatModel = (id) => Boolean(id) && (isOpenCodeReq || !excluded.some((ex) => id.toLowerCase().includes(ex)));
 
   if (provider === "ollama") {
     const resp = await fetch(`${baseUrl}/api/tags`);
@@ -1734,8 +1749,8 @@ export async function fetchLiveModels(payload = {}) {
       `${baseUrl}/models`,
       !baseUrl.endsWith("/v1") ? `${baseUrl}/v1/models` : null,
       baseUrl.endsWith("/v1") ? `${baseUrl.slice(0, -3)}/models` : null,
-      (provider === "opencode" || baseUrl.includes("opencode.ai")) ? "https://opencode.ai/zen/v1/models" : null,
-      (provider === "opencode" || baseUrl.includes("opencode.ai")) ? "https://opencode.ai/api/v1/models" : null
+      isOpenCodeReq ? "https://opencode.ai/zen/v1/models" : null,
+      isOpenCodeReq ? "https://opencode.ai/api/v1/models" : null
     ].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i);
 
     let lastErr = null;
@@ -1780,8 +1795,26 @@ export async function fetchLiveModels(payload = {}) {
       }
       if (okThis && collected.size > 0) break;
     }
+    if (isOpenCodeReq) {
+      for (const id of OPENCODE_ALL_MODELS) {
+        if (!collected.has(id)) collected.set(id, { id, isFree: isFreeModelEntry(id, "opencode", null) });
+      }
+    }
     if (collected.size === 0) throw lastErr || new Error("ดึงรายชื่อโมเดลไม่สำเร็จ");
     models = [...collected.values()].slice(0, MAX_MODELS);
+  }
+
+  // Merge built-in catalog models for this provider so fetching never drops known models.
+  const catalogEntry = PROVIDER_CATALOG_LIST.find((p) => p.providerType === provider || p.id === provider);
+  if (catalogEntry) {
+    const seen = new Set(models.map((m) => m.id));
+    for (const id of catalogEntry.models) {
+      if (!seen.has(id)) {
+        models.push({ id, isFree: isFreeModelEntry(id, provider, null) });
+        seen.add(id);
+      }
+    }
+    models = models.slice(0, MAX_MODELS);
   }
 
   models.sort((a, b) => (a.isFree === b.isFree ? a.id.localeCompare(b.id) : a.isFree ? -1 : 1));

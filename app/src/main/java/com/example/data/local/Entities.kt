@@ -111,7 +111,7 @@ object OmniSeeds {
             providerType = "openai",
             baseUrl = "https://api.openai.com/v1",
             defaultModel = "gpt-4o-mini",
-            availableModelsCsv = "gpt-4o,gpt-4o-mini,o3-mini,gpt-4.1-mini",
+            availableModelsCsv = ModelCatalog.OPENAI_MODELS.joinToString(","),
             requiresApiKey = true
         ),
         ProviderConfigEntity(
@@ -120,7 +120,7 @@ object OmniSeeds {
             providerType = "anthropic",
             baseUrl = "https://api.anthropic.com/v1",
             defaultModel = "claude-3-5-sonnet-20241022",
-            availableModelsCsv = "claude-3-7-sonnet-20250219,claude-3-5-sonnet-20241022,claude-3-5-haiku-20241022",
+            availableModelsCsv = ModelCatalog.ANTHROPIC_MODELS.joinToString(","),
             requiresApiKey = true
         ),
         ProviderConfigEntity(
@@ -129,7 +129,7 @@ object OmniSeeds {
             providerType = "gemini",
             baseUrl = "https://generativelanguage.googleapis.com/v1beta",
             defaultModel = "gemini-flash-latest",
-            availableModelsCsv = "gemini-flash-latest,gemini-pro-latest,gemini-2.5-flash,gemini-2.5-pro",
+            availableModelsCsv = ModelCatalog.GEMINI_MODELS.joinToString(","),
             requiresApiKey = true
         ),
         ProviderConfigEntity(
@@ -156,7 +156,7 @@ object OmniSeeds {
             providerType = "openai",
             baseUrl = "https://opencode.ai/zen/v1",
             defaultModel = "big-pickle",
-            availableModelsCsv = "big-pickle,gpt-5-nano,glm-4.7-free,minimax-m2.5-free,deepseek-r1-0528,qwen3-coder,kimi-k2,grok-3",
+            availableModelsCsv = ModelCatalog.OPENCODE_ALL_MODELS.joinToString(","),
             requiresApiKey = true
         ),
         ProviderConfigEntity(
@@ -165,7 +165,7 @@ object OmniSeeds {
             providerType = "openai",
             baseUrl = "https://api.deepseek.com/v1",
             defaultModel = "deepseek-chat",
-            availableModelsCsv = "deepseek-chat,deepseek-reasoner",
+            availableModelsCsv = ModelCatalog.DEEPSEEK_MODELS.joinToString(","),
             requiresApiKey = true
         ),
         ProviderConfigEntity(
@@ -174,7 +174,7 @@ object OmniSeeds {
             providerType = "openai",
             baseUrl = "https://api.x.ai/v1",
             defaultModel = "grok-3-mini",
-            availableModelsCsv = "grok-3,grok-3-mini,grok-2-latest",
+            availableModelsCsv = ModelCatalog.GROK_MODELS.joinToString(","),
             requiresApiKey = true
         ),
         ProviderConfigEntity(
@@ -183,7 +183,7 @@ object OmniSeeds {
             providerType = "gemini",
             baseUrl = "https://generativelanguage.googleapis.com/v1beta",
             defaultModel = "gemini-flash-latest",
-            availableModelsCsv = "gemini-flash-latest,gemini-pro-latest,gemini-2.5-flash,gemini-2.5-pro",
+            availableModelsCsv = ModelCatalog.GEMINI_MODELS.joinToString(","),
             requiresApiKey = true
         ),
         ProviderConfigEntity(
@@ -192,7 +192,7 @@ object OmniSeeds {
             providerType = "openai",
             baseUrl = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
             defaultModel = "qwen-plus",
-            availableModelsCsv = "qwen-max,qwen-plus,qwen-turbo,qwen-coder-plus,qwq-plus",
+            availableModelsCsv = ModelCatalog.QWEN_MODELS.joinToString(","),
             requiresApiKey = true
         ),
         ProviderConfigEntity(
@@ -201,7 +201,7 @@ object OmniSeeds {
             providerType = "openai",
             baseUrl = "https://api.moonshot.ai/v1",
             defaultModel = "moonshot-v1-8k",
-            availableModelsCsv = "kimi-k2-0711-preview,moonshot-v1-8k,moonshot-v1-32k,moonshot-v1-128k",
+            availableModelsCsv = ModelCatalog.KIMI_MODELS.joinToString(","),
             requiresApiKey = true
         ),
         ProviderConfigEntity(

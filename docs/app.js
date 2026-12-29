@@ -30,7 +30,7 @@
       heroSubtitle:
         "รวมโมเดล AI ชั้นนำไว้ในที่เดียว รองรับการคิดร่วมกันเป็นกลุ่ม เชื่อมต่อ MCP, นำเข้าสกิล, Linux Workspace และซิงก์ข้อมูลแบบเข้ารหัส — พร้อมขยายสู่คอมพิวเตอร์ในอนาคตในคลังเดียวกัน",
       heroDownloadCta: "ดาวน์โหลดสำหรับ Android",
-      heroDesktopCta: "เวอร์ชันคอม (v1.0.2-bata)",
+      heroDesktopCta: "เวอร์ชันคอม (v1.0.3-bata)",
       statVersion: "เวอร์ชันปัจจุบัน",
       statProviders: "ผู้ให้บริการ AI",
       statSecurity: "ซิงก์แบบเข้ารหัส",
@@ -64,12 +64,12 @@
       androidNeedRepoNote:
         "กด \"ตั้งค่า Repo GitHub\" ด้านบน หรือแก้ไขไฟล์ docs/config.js เพื่อผูกกับคลัง GitHub ของคุณ",
       releaseNotesBtn: "หน้า Release",
-      desktopCardTitle: "AetherDeckAi Desktop (1.0.2-bata)",
+      desktopCardTitle: "AetherDeckAi Desktop (1.0.3-bata)",
       desktopCardDesc:
         "เชื่อมคอมพิวเตอร์กับมือถือผ่านบัญชีเดียวกัน ให้ AI ค้นหา/อ่าน/เขียนไฟล์ เปิดโปรแกรม เปิดเว็บ และควบคุมหน้าเว็บผ่านส่วนเสริมเบราว์เซอร์ได้ทันที",
       comingSoon: "เร็วๆ นี้",
       downloadReady: "ดาวน์โหลด",
-      availableNow: "v1.0.2-bata",
+      availableNow: "v1.0.3-bata",
       roadmap1: "ค้นหา อ่าน และเขียนไฟล์ในเครื่องคอมผ่านโฟลเดอร์ที่อนุญาต (ปลอดภัยจาก Path Traversal)",
       roadmap2: "เปิดโปรแกรม เปิดเว็บ และควบคุมหน้าเว็บด้วยส่วนเสริม Chrome / Edge (Manifest V3)",
       featEyebrow: "ความสามารถหลัก",
@@ -92,7 +92,7 @@
       relEyebrow: "บันทึกการอัปเดต",
       relTitle: "ประวัติเวอร์ชันและไฟล์ดาวน์โหลด",
       relDefaultNotes:
-        "อัปเดตมือถือเป็น 2.3.2-bata และเปิดตัวเวอร์ชันคอม + ส่วนเสริมเบราว์เซอร์ 1.0.0-bata: แก้สิทธิ์เข้าถึงไฟล์ทั้งเครื่องบน Android 11+ (All Files Access), แก้การเชื่อมต่อ Ollama (100.2.2 → 10.0.2.2 พร้อมปุ่มเลือก IP ด่วน), และเชื่อมต่อ PC Companion ให้ AI ค้นหา/อ่าน/เขียนไฟล์ เปิดโปรแกรม เปิดเว็บ และควบคุมหน้าเว็บผ่านบัญชีเดียวกันได้",
+        "อัปเดตมือถือเป็น 2.4.0-bata และเปิดตัวเวอร์ชันคอม + ส่วนเสริมเบราว์เซอร์ 1.0.0-bata: แก้สิทธิ์เข้าถึงไฟล์ทั้งเครื่องบน Android 11+ (All Files Access), แก้การเชื่อมต่อ Ollama (100.2.2 → 10.0.2.2 พร้อมปุ่มเลือก IP ด่วน), และเชื่อมต่อ PC Companion ให้ AI ค้นหา/อ่าน/เขียนไฟล์ เปิดโปรแกรม เปิดเว็บ และควบคุมหน้าเว็บผ่านบัญชีเดียวกันได้",
       insEyebrow: "คู่มือการติดตั้ง",
       insTitle: "ติดตั้ง APK บน Android ใน 3 ขั้นตอน",
       step1Title: "ดาวน์โหลดไฟล์ APK",
@@ -117,7 +117,7 @@
       heroSubtitle:
         "Combine leading AI providers with multi-model group thinking, MCP servers, installable skills, a Linux workspace, and encrypted sync — built in one repo ready for Desktop.",
       heroDownloadCta: "Download for Android",
-      heroDesktopCta: "Desktop (v1.0.2-bata)",
+      heroDesktopCta: "Desktop (v1.0.3-bata)",
       statVersion: "Current Version",
       statProviders: "AI Providers",
       statSecurity: "Encrypted Sync",
@@ -151,12 +151,12 @@
       androidNeedRepoNote:
         "Click \"Configure GitHub Repo\" above or edit docs/config.js to link your GitHub repository.",
       releaseNotesBtn: "Release Page",
-      desktopCardTitle: "AetherDeckAi Desktop (1.0.2-bata)",
+      desktopCardTitle: "AetherDeckAi Desktop (1.0.3-bata)",
       desktopCardDesc:
         "Pair your PC with mobile under the same account so AI can search/read/write local files, launch apps, open websites, and control web tabs via the browser extension.",
       comingSoon: "Coming Soon",
       downloadReady: "Download",
-      availableNow: "v1.0.2-bata",
+      availableNow: "v1.0.3-bata",
       roadmap1: "Path-safe local file search, read, and write inside approved workspace folders",
       roadmap2: "Open apps, launch URLs, and control web pages with Chrome/Edge Manifest V3 extension",
       featEyebrow: "Capabilities",
@@ -179,7 +179,7 @@
       relEyebrow: "Changelog",
       relTitle: "Release history & downloads",
       relDefaultNotes:
-        "Mobile updated to 2.3.2-bata and Desktop Companion + Browser Extension updated to 1.0.2-bata: added Android 11+ All Files Access toggle, fixed Ollama URL handling (100.2.2 → 10.0.2.2 with quick IP presets), and connected mobile to PC Companion so AI can search/read/write PC files, open apps, and control web pages via the extension.",
+        "Mobile updated to 2.4.0-bata and Desktop Companion + Browser Extension updated to 1.0.3-bata: added Android 11+ All Files Access toggle, fixed Ollama URL handling (100.2.2 → 10.0.2.2 with quick IP presets), and connected mobile to PC Companion so AI can search/read/write PC files, open apps, and control web pages via the extension.",
       insEyebrow: "Install Guide",
       insTitle: "Install Android APK in 3 steps",
       step1Title: "Download the APK",
@@ -449,7 +449,7 @@
   }
 
   function applyFallbackRelease() {
-    const version = cfg.currentVersion || "2.3.2-bata";
+    const version = cfg.currentVersion || "2.4.0-bata";
     const apkFile = cfg.apkFileName || `AetherDeckAi-${version}.apk`;
     setText("heroVersionBadge", `v${version} • Android APK`);
     setText("heroReleaseCount", `v${version.split("-")[0]}`);

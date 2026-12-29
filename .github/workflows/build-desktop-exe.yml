@@ -57,11 +57,11 @@ jobs:
       - name: Publish Desktop EXEs & Extension to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: desktop-v1.0.2-bata
-          name: AetherDeckAi Desktop 1.0.2-bata (Setup & Portable)
+          tag_name: desktop-v1.0.3-bata
+          name: AetherDeckAi Desktop 1.0.3-bata (Setup & Portable)
           prerelease: true
           body: |
-            AetherDeckAi Desktop 1.0.2-bata for Windows x64 — Native Electron IDE (No WebApp)
+            AetherDeckAi Desktop 1.0.3-bata for Windows x64 — Native Electron IDE (No WebApp)
             - 6-Page Setup Installer SHA-256: `${{ steps.exe_meta.outputs.setup_sha256 }}`
             - Portable EXE SHA-256: `${{ steps.exe_meta.outputs.portable_sha256 }}`
           files: |

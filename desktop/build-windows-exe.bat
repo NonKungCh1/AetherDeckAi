@@ -39,7 +39,7 @@ if errorlevel 1 (
   set EXTRA_BUILDER_ARGS=-c.win.signAndEditExecutable=false
 )
 
-echo [2/2] Building 6-page Setup Installer: AetherDeckAi-Desktop-Setup-1.0.2-bata.exe ...
+echo [2/2] Building 6-page Setup Installer: AetherDeckAi-Desktop-Setup-1.0.3-bata.exe ...
 call "node_modules\.bin\electron-builder.cmd" --win nsis --x64 --publish never %EXTRA_BUILDER_ARGS%
 if errorlevel 1 (
   echo [ERROR] Setup Installer build failed. See the error output above.
@@ -48,7 +48,7 @@ if errorlevel 1 (
 )
 
 echo.
-set "SETUP_EXE=%~dp0..\release\AetherDeckAi-Desktop-Setup-1.0.2-bata.exe"
+set "SETUP_EXE=%~dp0..\release\AetherDeckAi-Desktop-Setup-1.0.3-bata.exe"
 if not exist "%SETUP_EXE%" (
   echo [ERROR] Build finished, but installer file was not found at:
   echo %SETUP_EXE%
@@ -59,7 +59,7 @@ if not exist "%SETUP_EXE%" (
 echo [DONE] Your 6-page Setup Installer is ready at:
 echo %SETUP_EXE%
 echo.
-echo Run AetherDeckAi-Desktop-Setup-1.0.2-bata.exe to see all 6 pages:
+echo Run AetherDeckAi-Desktop-Setup-1.0.3-bata.exe to see all 6 pages:
 echo   1. Select Language ^(Thai / English^)
 echo   2. Choose Install Folder
 echo   3. Permission / Consent Checkbox
