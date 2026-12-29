@@ -21,7 +21,7 @@ window.AETHERDECK_CONFIG = {
   localApkPath: "./downloads/AetherDeckAi-2.3.2-bata.apk",
   desktopVersion: "1.0.2-bata",
   desktopExeFileName: "AetherDeckAi-Desktop-Setup-1.0.2-bata.exe",
-  fallbackDesktopExeSha256: "10d84e5e0230c0d02a9f7d0549fcfe2ad8261b3933114ff1c9682ce7a4bf8310",
+  fallbackDesktopExeSha256: "8475feec86ddfb990b1326ecf22d9aa7893e8d5c17b5f7338c2bcd067800a0f1",
   localDesktopExePath: "./downloads/AetherDeckAi-Desktop-1.0.2-bata.zip",
   highlights: [
     "Multi-Provider AI (OpenAI, Gemini, DeepSeek, Grok, Qwen, Kimi, Opencode, Antigravity, Ollama)",

@@ -1,7 +1,7 @@
 {
   "name": "aetherdeckai-desktop",
   "version": "1.0.2-bata",
-  "description": "AetherDeckAi Desktop (1.0.2-bata) — Native Electron AI IDE & PC bridge (no WebApp, no Edge/Chrome wrapper).",
+  "description": "AetherDeckAi Desktop (1.0.2-bata) - Native Electron AI IDE & PC bridge (no WebApp, no Edge/Chrome wrapper).",
   "type": "module",
   "main": "electron-main.cjs",
   "scripts": {

@@ -4,7 +4,7 @@ title AetherDeckAi Desktop Launcher
 set ELECTRON_RUN_AS_NODE=
 cd /d "%~dp0"
 
-echo %~dp0 | findstr /I /C:"\Temp\" /C:"AppData\Local\Temp" >nul
+echo %~dp0 | findstr /I /L /C:"\Temp" /C:"AppData\Local\Temp" >nul
 if not errorlevel 1 (
   echo [WARN] Please extract the ZIP file to a normal folder first ^(e.g. D:\AetherDeckAi-Desktop^).
   pause
