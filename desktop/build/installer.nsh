@@ -128,12 +128,14 @@
   FunctionEnd
 
   !macro customInstall
-    ${If} $AetherCreateDesktop == "1"
-      CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" 0
-    ${EndIf}
-    ${If} $AetherCreateStartMenu == "1"
-      CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
-      CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" 0
+    ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      ${If} $AetherCreateDesktop == "1"
+        CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" 0
+      ${EndIf}
+      ${If} $AetherCreateStartMenu == "1"
+        CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
+        CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" 0
+      ${EndIf}
     ${EndIf}
   !macroend
 !endif

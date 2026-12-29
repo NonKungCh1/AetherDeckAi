@@ -79,7 +79,11 @@ function ensureConfig() {
       apiKey: ""
     }
   };
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(fresh, null, 2), "utf8");
+  try {
+    fs.writeFileSync(CONFIG_PATH, JSON.stringify(fresh, null, 2), "utf8");
+  } catch (err) {
+    writeLog(`Could not persist initial config: ${err?.message || err}`);
+  }
   return fresh;
 }
 
@@ -388,7 +392,7 @@ function getTunnelSummary() {
   };
 }
 
-function stopRemoteTunnel() {
+export function stopRemoteTunnel() {
   if (tunnelProc) {
     try { tunnelProc.kill(); } catch { /* ignore */ }
     tunnelProc = null;

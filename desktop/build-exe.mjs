@@ -8,7 +8,7 @@ const ROOT_DIR = path.resolve(__dirname, "..");
 const RELEASE_DIR = path.join(ROOT_DIR, "release");
 
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"));
-const VERSION = pkg.version || "1.0.1-bata";
+const VERSION = pkg.version || "1.0.2-bata";
 const buildPortable = process.argv.includes("--portable");
 const target = buildPortable ? "portable" : "nsis";
 const EXPECTED_EXE = path.join(

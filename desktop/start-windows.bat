@@ -1,7 +1,15 @@
 @echo off
 chcp 65001 >nul
 title AetherDeckAi Desktop Launcher
+set ELECTRON_RUN_AS_NODE=
 cd /d "%~dp0"
+
+echo %~dp0 | findstr /I /C:"\Temp\" /C:"AppData\Local\Temp" >nul
+if not errorlevel 1 (
+  echo [WARN] Please extract the ZIP file to a normal folder first ^(e.g. D:\AetherDeckAi-Desktop^).
+  pause
+  exit /b 1
+)
 
 where node >nul 2>nul
 if errorlevel 1 (
@@ -20,5 +28,9 @@ if not exist "node_modules\electron" (
   )
 )
 
-call npx electron .
-if errorlevel 1 pause
+echo Starting AetherDeckAi Desktop...
+call "node_modules\.bin\electron.cmd" .
+if errorlevel 1 (
+  echo [ERROR] AetherDeckAi Desktop exited with an error. Check %USERPROFILE%\.aetherdeck\startup.log
+  pause
+)

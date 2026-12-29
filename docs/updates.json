@@ -12,7 +12,7 @@
     "version": "1.0.2-bata",
     "downloadUrl": "./downloads/AetherDeckAi-Desktop-1.0.2-bata.zip",
     "pageUrl": "./",
-    "notes": "AetherDeckAi Desktop 1.0.2-bata: OpenCode Zen & Antigravity providers, paginated full model discovery (up to 1000 models + FREE detection), cross-version mobile pairing, and Remote Tunnel (cloudflared / Tailscale / ngrok) for connecting from outside LAN.",
-    "sizeBytes": 875379
+    "notes": "AetherDeckAi Desktop 1.0.2-bata: Fixed silent launch/install failure (asarUnpack ESM modules, crash/startup log + native error dialogs, UTF-8 BOM + CRLF installer.nsh, ELECTRON_RUN_AS_NODE cleanup), OpenCode Zen 148+ models, and Remote Tunnel.",
+    "sizeBytes": 877558
   }
 }
