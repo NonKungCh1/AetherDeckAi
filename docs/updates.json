@@ -12,7 +12,7 @@
     "version": "1.0.1-bata",
     "downloadUrl": "./downloads/AetherDeckAi-Desktop-1.0.1-bata.zip",
     "pageUrl": "./",
-    "notes": "AetherDeckAi Desktop 1.0.1-bata: Local Login/Register (scrypt), live mobile AI model sync & searchable Model Picker with FREE filter, all 86 MCP presets in 10 categories with crisp vector icons.",
-    "sizeBytes": 866233
+    "notes": "AetherDeckAi Desktop 1.0.1-bata: Fixed 6-page Setup Installer (NSIS default + always show Language page) and added Google Sign-In (OAuth 2.0 + PKCE via system browser).",
+    "sizeBytes": 871998
   }
 }

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://lh3.googleusercontent.com; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none';" />
   <title>AetherDeckAi Desktop</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -464,6 +464,45 @@
       </div>
       <div class="modal-body">
         <div id="authFormPane">
+          <button class="google-signin-btn full-width" id="authGoogleBtn" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.58-5.17 3.58-8.83z"/>
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.9l-3.88-3c-1.08.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.27v3.1A12 12 0 0 0 12 24z"/>
+              <path fill="#FBBC05" d="M5.28 14.3a7.18 7.18 0 0 1 0-4.6V6.6H1.27a12 12 0 0 0 0 10.8l4.01-3.1z"/>
+              <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.6 4.58 1.79l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.6l4.01 3.1c.95-2.84 3.6-4.95 6.72-4.95z"/>
+            </svg>
+            <span id="authGoogleBtnLabel">ดำเนินการต่อด้วย Google</span>
+          </button>
+
+          <div class="google-pending-box hidden" id="authGooglePendingBox">
+            <span class="muted small">เปิดหน้าต่างเบราว์เซอร์แล้ว — กรุณาเลือกบัญชี Google ของคุณ</span>
+            <button class="btn-ghost sm" id="authGoogleCancelBtn" type="button">ยกเลิก</button>
+          </div>
+
+          <button class="link-toggle-btn mt-12" id="authGoogleConfigToggleBtn" type="button">
+            ⚙ ตั้งค่า Google Desktop OAuth Client ID (ตั้งครั้งแรกครั้งเดียว)
+          </button>
+
+          <div class="google-config-card hidden" id="authGoogleConfigPane">
+            <p class="muted small">
+              เพื่อให้ล็อกอิน Google ผ่านเบราว์เซอร์จริงบน Windows ได้ ให้สร้าง OAuth Client ชนิด <strong>Desktop app</strong> ใน Google Cloud Console แล้วนำ Client ID มาวางด้านล่าง
+            </p>
+            <label class="field mt-12">
+              <span>Google Desktop OAuth Client ID</span>
+              <input id="googleClientIdInput" type="text" placeholder="123456-abc.apps.googleusercontent.com" autocomplete="off" />
+            </label>
+            <label class="field mt-12">
+              <span>Client Secret (ถ้า Google ให้มา — เก็บในเครื่องเท่านั้น)</span>
+              <input id="googleClientSecretInput" type="password" placeholder="เว้นว่างได้หากต้องการคงค่าเดิม" autocomplete="off" />
+            </label>
+            <div class="btn-row mt-12">
+              <button class="btn-ghost sm" id="openGoogleConsoleBtn" type="button">เปิด Google Cloud Console</button>
+              <button class="btn-primary sm" id="saveGoogleConfigBtn" type="button">บันทึกค่า Google</button>
+            </div>
+          </div>
+
+          <div class="auth-divider"><span>หรือเข้าสู่ระบบด้วยอีเมล</span></div>
+
           <label class="field hidden" id="authDisplayNameField">
             <span>ชื่อที่แสดง</span>
             <input id="authDisplayNameInput" type="text" maxlength="40" placeholder="เช่น NonKungCh" autocomplete="name" />
@@ -480,7 +519,7 @@
           <div class="form-actions mt-16">
             <button class="btn-primary full-width" id="authSubmitBtn" type="button">เข้าสู่ระบบ</button>
           </div>
-          <p class="muted small mt-12">รหัสผ่านถูกเข้ารหัสแบบ Salted Hash (scrypt) และเก็บอย่างปลอดภัยเฉพาะในเครื่องนี้ เพื่อจับคู่กับแอปมือถือ</p>
+          <p class="muted small mt-12">ล็อกอิน Google ใช้มาตรฐาน OAuth 2.0 + PKCE ผ่านเบราว์เซอร์จริง ส่วนบัญชีอีเมลเข้ารหัสแบบ Salted Hash (scrypt) ไว้เฉพาะในเครื่องนี้</p>
         </div>
 
         <div id="authSignedInPane" class="hidden">
@@ -489,6 +528,7 @@
             <div>
               <div class="signed-in-name" id="authSignedInName">-</div>
               <div class="muted small" id="authSignedInEmail">-</div>
+              <span class="badge violet mt-6" id="authSignedInProviderBadge">Google</span>
             </div>
           </div>
           <div class="form-actions mt-16">

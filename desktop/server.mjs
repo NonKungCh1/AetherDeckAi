@@ -43,6 +43,9 @@ function ensureConfig() {
         if (typeof parsed.syncedAt !== "number") parsed.syncedAt = 0;
         if (typeof parsed.displayName !== "string") parsed.displayName = "";
         if (typeof parsed.updateSourceUrl !== "string") parsed.updateSourceUrl = "";
+        if (!parsed.googleOAuth || typeof parsed.googleOAuth !== "object") {
+          parsed.googleOAuth = { clientId: "", clientSecret: "" };
+        }
         if (!parsed.ai || typeof parsed.ai !== "object") {
           parsed.ai = { provider: "ollama", baseUrl: "http://127.0.0.1:11434", model: "qwen2.5-coder:7b", apiKey: "" };
         }
@@ -57,6 +60,7 @@ function ensureConfig() {
     accountEmail: "",
     displayName: "",
     updateSourceUrl: "",
+    googleOAuth: { clientId: "", clientSecret: "" },
     pairingToken: "ad_" + crypto.randomBytes(18).toString("hex"),
     workspaceRoots: defaultRoots.length > 0 ? defaultRoots : [os.homedir()],
     customApps: {},
@@ -111,15 +115,248 @@ function verifyPassword(password, saltHex, expectedHex) {
   return crypto.timingSafeEqual(actual, expected);
 }
 
+let pendingGoogleOAuth = { server: null, timer: null };
+let googleAuthState = { status: "idle", error: "", startedAt: 0 };
+
+function getGoogleOAuthConfig() {
+  const saved = config.googleOAuth || {};
+  const clientId = String(saved.clientId || process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim();
+  const clientSecret = String(saved.clientSecret || process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim();
+  return {
+    clientId,
+    clientSecret,
+    hasClientSecret: clientSecret.length > 0,
+    configured: clientId.length > 10 && clientId.endsWith(".apps.googleusercontent.com")
+  };
+}
+
+function isSafeGoogleAvatar(raw) {
+  try {
+    const u = new URL(String(raw || ""));
+    return u.protocol === "https:" && (u.hostname === "lh3.googleusercontent.com" || u.hostname.endsWith(".googleusercontent.com"));
+  } catch {
+    return false;
+  }
+}
+
+function escapeHtml(raw) {
+  return String(raw || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function closePendingGoogleOAuth() {
+  if (pendingGoogleOAuth.timer) {
+    clearTimeout(pendingGoogleOAuth.timer);
+    pendingGoogleOAuth.timer = null;
+  }
+  if (pendingGoogleOAuth.server) {
+    try { pendingGoogleOAuth.server.close(); } catch { /* ignore */ }
+    pendingGoogleOAuth.server = null;
+  }
+}
+
+function base64UrlEncode(buf) {
+  return Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 function getAuthSummary() {
   const sess = accountsStore.session;
-  const valid = sess && sess.email && accountsStore.accounts[sess.email];
+  const record = sess && sess.email ? accountsStore.accounts[sess.email] : null;
+  const gCfg = getGoogleOAuthConfig();
   return {
-    loggedIn: Boolean(valid),
-    email: valid ? sess.email : "",
-    displayName: valid ? (accountsStore.accounts[sess.email].displayName || sess.displayName || "") : "",
-    accountCount: Object.keys(accountsStore.accounts).length
+    loggedIn: Boolean(record),
+    provider: record ? (record.provider || "email") : "",
+    email: record ? sess.email : "",
+    displayName: record ? (record.displayName || sess.displayName || "") : "",
+    picture: record && isSafeGoogleAvatar(record.picture) ? record.picture : "",
+    accountCount: Object.keys(accountsStore.accounts).length,
+    googleConfigured: gCfg.configured,
+    googleClientId: gCfg.clientId,
+    googleHasSecret: gCfg.hasClientSecret,
+    googleStatus: googleAuthState.status,
+    googleError: googleAuthState.error
   };
+}
+
+function renderOAuthCallbackHtml(ok, title, message) {
+  const accent = ok ? "#34d399" : "#f87171";
+  return `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#090b10;color:#f1f5f9;font-family:"Segoe UI",system-ui,sans-serif}
+.card{max-width:420px;padding:28px;border-radius:16px;background:#141724;border:1px solid rgba(255,255,255,.12);text-align:center}
+h1{font-size:20px;margin:0 0 8px;color:${accent}}p{font-size:14px;color:rgba(226,232,240,.82);line-height:1.5;margin:0}</style></head>
+<body><div class="card"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p></div></body></html>`;
+}
+
+function startGoogleOAuthFlow({ skipOpenBrowser = false } = {}) {
+  const gCfg = getGoogleOAuthConfig();
+  if (!gCfg.configured) {
+    throw new Error("กรุณาใส่ Google Desktop OAuth Client ID (...apps.googleusercontent.com) ก่อนเข้าสู่ระบบด้วย Google");
+  }
+  closePendingGoogleOAuth();
+
+  const codeVerifier = base64UrlEncode(crypto.randomBytes(32));
+  const codeChallenge = base64UrlEncode(crypto.createHash("sha256").update(codeVerifier).digest());
+  const expectedState = crypto.randomBytes(24).toString("hex");
+  googleAuthState = { status: "pending", error: "", startedAt: Date.now() };
+
+  return new Promise((resolve, reject) => {
+    const server = http.createServer(async (req, res) => {
+      try {
+        const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
+        if (reqUrl.pathname !== "/oauth/callback") {
+          res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Not found");
+          return;
+        }
+        const oauthErr = reqUrl.searchParams.get("error");
+        if (oauthErr) {
+          const msg = oauthErr === "access_denied" ? "คุณยกเลิกการเข้าสู่ระบบด้วย Google" : `Google OAuth error: ${oauthErr}`;
+          googleAuthState = { status: "error", error: msg, startedAt: Date.now() };
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+          res.end(renderOAuthCallbackHtml(false, "เข้าสู่ระบบไม่สำเร็จ", msg));
+          closePendingGoogleOAuth();
+          return;
+        }
+        const stateParam = String(reqUrl.searchParams.get("state") || "");
+        const a = Buffer.from(stateParam);
+        const b = Buffer.from(expectedState);
+        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+          const msg = "ตรวจสอบความปลอดภัย (state) ไม่ผ่าน กรุณาลองใหม่อีกครั้ง";
+          googleAuthState = { status: "error", error: msg, startedAt: Date.now() };
+          res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
+          res.end(renderOAuthCallbackHtml(false, "เข้าสู่ระบบไม่สำเร็จ", msg));
+          closePendingGoogleOAuth();
+          return;
+        }
+        const code = String(reqUrl.searchParams.get("code") || "");
+        if (!code) {
+          const msg = "ไม่ได้รับรหัสยืนยันจาก Google";
+          googleAuthState = { status: "error", error: msg, startedAt: Date.now() };
+          res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
+          res.end(renderOAuthCallbackHtml(false, "เข้าสู่ระบบไม่สำเร็จ", msg));
+          closePendingGoogleOAuth();
+          return;
+        }
+
+        const addr = server.address();
+        const redirectUri = `http://127.0.0.1:${addr.port}/oauth/callback`;
+        const tokenParams = new URLSearchParams({
+          client_id: gCfg.clientId,
+          code,
+          code_verifier: codeVerifier,
+          grant_type: "authorization_code",
+          redirect_uri: redirectUri
+        });
+        if (gCfg.clientSecret) tokenParams.set("client_secret", gCfg.clientSecret);
+
+        const tokenResp = await fetch("https://oauth2.googleapis.com/token", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: tokenParams.toString()
+        });
+        const tokenData = await tokenResp.json().catch(() => ({}));
+        if (!tokenResp.ok || !tokenData.access_token) {
+          const msg = String(tokenData.error_description || tokenData.error || `Token HTTP ${tokenResp.status}`);
+          googleAuthState = { status: "error", error: msg, startedAt: Date.now() };
+          res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
+          res.end(renderOAuthCallbackHtml(false, "แลกโทเคนไม่สำเร็จ", msg));
+          closePendingGoogleOAuth();
+          return;
+        }
+
+        const profileResp = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+          headers: { Authorization: `Bearer ${tokenData.access_token}` }
+        });
+        const profile = await profileResp.json().catch(() => ({}));
+        const email = normalizeEmail(profile.email);
+        if (!profileResp.ok || !isValidEmail(email)) {
+          const msg = "อ่านข้อมูลบัญชี Google ไม่สำเร็จ";
+          googleAuthState = { status: "error", error: msg, startedAt: Date.now() };
+          res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
+          res.end(renderOAuthCallbackHtml(false, "เข้าสู่ระบบไม่สำเร็จ", msg));
+          closePendingGoogleOAuth();
+          return;
+        }
+
+        const displayName = String(profile.name || email.split("@")[0] || "User").trim().slice(0, 40);
+        const picture = isSafeGoogleAvatar(profile.picture) ? String(profile.picture) : "";
+        const prev = accountsStore.accounts[email] || {};
+        accountsStore.accounts[email] = {
+          ...prev,
+          email,
+          displayName,
+          provider: "google",
+          googleSub: String(profile.sub || ""),
+          picture,
+          createdAt: prev.createdAt || Date.now()
+        };
+        accountsStore.session = { email, displayName, provider: "google", loggedInAt: Date.now() };
+        saveAccountsStore();
+        config.accountEmail = email;
+        config.displayName = displayName;
+        saveConfig();
+        googleAuthState = { status: "success", error: "", startedAt: Date.now() };
+        logAction("auth_google", `Signed in via Google: ${email}`);
+
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(
+          renderOAuthCallbackHtml(
+            true,
+            "เข้าสู่ระบบด้วย Google สำเร็จ!",
+            `ยินดีต้อนรับ ${displayName} (${email}) — ปิดแท็บนี้แล้วกลับไปที่โปรแกรม AetherDeckAi ได้เลย`
+          )
+        );
+        closePendingGoogleOAuth();
+      } catch (err) {
+        const msg = err?.message || "Google Sign-In failed";
+        googleAuthState = { status: "error", error: msg, startedAt: Date.now() };
+        try {
+          res.writeHead(500, { "Content-Type": "text/html; charset=utf-8" });
+          res.end(renderOAuthCallbackHtml(false, "เกิดข้อผิดพลาด", msg));
+        } catch { /* ignore */ }
+        closePendingGoogleOAuth();
+      }
+    });
+
+    server.on("error", (err) => {
+      googleAuthState = { status: "error", error: err?.message || "Loopback server error", startedAt: Date.now() };
+      closePendingGoogleOAuth();
+      reject(err);
+    });
+
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      const redirectUri = `http://127.0.0.1:${addr.port}/oauth/callback`;
+      const authParams = new URLSearchParams({
+        client_id: gCfg.clientId,
+        redirect_uri: redirectUri,
+        response_type: "code",
+        scope: "openid email profile",
+        code_challenge: codeChallenge,
+        code_challenge_method: "S256",
+        state: expectedState,
+        prompt: "select_account"
+      });
+      const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?${authParams.toString()}`;
+      pendingGoogleOAuth.server = server;
+      pendingGoogleOAuth.timer = setTimeout(() => {
+        if (googleAuthState.status === "pending") {
+          googleAuthState = { status: "error", error: "หมดเวลารอการเข้าสู่ระบบจากเบราว์เซอร์ (3 นาที)", startedAt: Date.now() };
+        }
+        closePendingGoogleOAuth();
+      }, 180_000);
+
+      if (!skipOpenBrowser) {
+        try { openUrlNative(authUrl); } catch { /* ignore */ }
+      }
+      logAction("auth_google_start", `Opened Google Sign-In loopback on port ${addr.port}`);
+      resolve({ ok: true, pending: true, redirectUri, auth: getAuthSummary() });
+    });
+  });
 }
 
 function normalizeEmail(raw) {
@@ -871,6 +1108,31 @@ export async function handleLocalCall(action, payload = {}) {
     }
     case "auth:status":
       return { ok: true, auth: getAuthSummary() };
+    case "auth:googleConfigGet": {
+      const gCfg = getGoogleOAuthConfig();
+      return { ok: true, clientId: gCfg.clientId, hasClientSecret: gCfg.hasClientSecret, configured: gCfg.configured };
+    }
+    case "auth:googleConfigSave": {
+      const clientId = String(payload.clientId || "").trim();
+      if (clientId && !clientId.endsWith(".apps.googleusercontent.com")) {
+        throw new Error("Google OAuth Client ID ต้องลงท้ายด้วย .apps.googleusercontent.com");
+      }
+      const prev = config.googleOAuth || { clientId: "", clientSecret: "" };
+      const nextSecret = payload.clearClientSecret
+        ? ""
+        : (typeof payload.clientSecret === "string" && payload.clientSecret.trim() ? payload.clientSecret.trim() : (prev.clientSecret || ""));
+      config.googleOAuth = { clientId, clientSecret: nextSecret };
+      saveConfig();
+      googleAuthState = { status: "idle", error: "", startedAt: 0 };
+      logAction("auth_google_config", clientId ? "Updated Google Desktop OAuth Client ID" : "Cleared Google OAuth Client ID");
+      return { ok: true, auth: getAuthSummary(), status: getStatusSnapshot(true) };
+    }
+    case "auth:googleStart":
+      return startGoogleOAuthFlow({ skipOpenBrowser: Boolean(payload.skipOpenBrowser) });
+    case "auth:googleCancel":
+      closePendingGoogleOAuth();
+      googleAuthState = { status: "idle", error: "", startedAt: 0 };
+      return { ok: true, auth: getAuthSummary(), status: getStatusSnapshot(true) };
     case "auth:register": {
       const email = normalizeEmail(payload.email);
       const password = String(payload.password || "");
@@ -880,8 +1142,8 @@ export async function handleLocalCall(action, payload = {}) {
       if (accountsStore.accounts[email]) throw new Error("อีเมลนี้ถูกสมัครใช้งานไว้แล้ว กรุณาเข้าสู่ระบบ");
       const salt = crypto.randomBytes(16).toString("hex");
       const hash = hashPassword(password, salt);
-      accountsStore.accounts[email] = { email, displayName, salt, hash, createdAt: Date.now() };
-      accountsStore.session = { email, displayName, loggedInAt: Date.now() };
+      accountsStore.accounts[email] = { email, displayName, provider: "email", salt, hash, createdAt: Date.now() };
+      accountsStore.session = { email, displayName, provider: "email", loggedInAt: Date.now() };
       saveAccountsStore();
       config.accountEmail = email;
       config.displayName = displayName;
@@ -894,10 +1156,16 @@ export async function handleLocalCall(action, payload = {}) {
       const password = String(payload.password || "");
       if (!isValidEmail(email)) throw new Error("กรุณากรอกอีเมลให้ถูกต้อง");
       const record = accountsStore.accounts[email];
-      if (!record || !verifyPassword(password, record.salt, record.hash)) {
+      if (!record || !record.salt || !record.hash) {
+        if (record && record.provider === "google") {
+          throw new Error("บัญชีนี้สมัครด้วย Google — กรุณากดปุ่ม ดำเนินการต่อด้วย Google");
+        }
         throw new Error("อีเมลหรือรหัสผ่านไม่ถูกต้อง");
       }
-      accountsStore.session = { email, displayName: record.displayName || "", loggedInAt: Date.now() };
+      if (!verifyPassword(password, record.salt, record.hash)) {
+        throw new Error("อีเมลหรือรหัสผ่านไม่ถูกต้อง");
+      }
+      accountsStore.session = { email, displayName: record.displayName || "", provider: record.provider || "email", loggedInAt: Date.now() };
       saveAccountsStore();
       config.accountEmail = email;
       if (record.displayName) config.displayName = record.displayName;
@@ -906,6 +1174,8 @@ export async function handleLocalCall(action, payload = {}) {
       return { ok: true, auth: getAuthSummary(), status: getStatusSnapshot(true) };
     }
     case "auth:logout": {
+      closePendingGoogleOAuth();
+      googleAuthState = { status: "idle", error: "", startedAt: 0 };
       const prevEmail = accountsStore.session?.email || "";
       accountsStore.session = null;
       saveAccountsStore();

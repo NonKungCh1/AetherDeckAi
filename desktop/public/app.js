@@ -133,6 +133,19 @@
     dot.classList.toggle("ready", aiReady);
   }
 
+  function setAvatarContent(avatarEl, name, pictureUrl) {
+    avatarEl.textContent = "";
+    if (pictureUrl && /^https:\/\/[a-z0-9.-]*googleusercontent\.com\//i.test(pictureUrl)) {
+      const img = document.createElement("img");
+      img.src = pictureUrl;
+      img.alt = name || "Avatar";
+      img.referrerPolicy = "no-referrer";
+      avatarEl.appendChild(img);
+    } else {
+      avatarEl.textContent = (name || "?").charAt(0).toUpperCase();
+    }
+  }
+
   function renderAuthButton() {
     const auth = state.status.auth || {};
     const labelEl = document.getElementById("authSidebarLabel");
@@ -141,10 +154,10 @@
     if (auth.loggedIn) {
       const name = auth.displayName || auth.email.split("@")[0] || "Account";
       labelEl.textContent = name;
-      avatarEl.textContent = name.charAt(0).toUpperCase();
+      setAvatarContent(avatarEl, name, auth.picture);
     } else {
-      labelEl.textContent = "Sign In / Register";
-      avatarEl.textContent = "?";
+      labelEl.textContent = "Sign In / Google";
+      setAvatarContent(avatarEl, "?", "");
     }
   }
 
@@ -268,7 +281,9 @@
       const name = auth.displayName || auth.email.split("@")[0] || "User";
       document.getElementById("authSignedInName").textContent = name;
       document.getElementById("authSignedInEmail").textContent = auth.email;
-      document.getElementById("authSignedInAvatar").textContent = name.charAt(0).toUpperCase();
+      setAvatarContent(document.getElementById("authSignedInAvatar"), name, auth.picture);
+      const badge = document.getElementById("authSignedInProviderBadge");
+      if (badge) badge.textContent = auth.provider === "google" ? "Google Account" : "Email Account";
       return;
     }
 
@@ -279,8 +294,23 @@
     document.getElementById("authTabLogin").classList.toggle("active", !isReg);
     document.getElementById("authTabRegister").classList.toggle("active", isReg);
     document.getElementById("authDisplayNameField").classList.toggle("hidden", !isReg);
-    document.getElementById("authSubmitBtn").textContent = isReg ? "สมัครสมาชิก" : "เข้าสู่ระบบ";
+    document.getElementById("authSubmitBtn").textContent = isReg ? "สมัครสมาชิกด้วยอีเมล" : "เข้าสู่ระบบด้วยอีเมล";
     document.getElementById("authPasswordInput").setAttribute("autocomplete", isReg ? "new-password" : "current-password");
+
+    const cidInput = document.getElementById("googleClientIdInput");
+    if (cidInput && !cidInput.value && auth.googleClientId) cidInput.value = auth.googleClientId;
+
+    const isPending = auth.googleStatus === "pending";
+    document.getElementById("authGooglePendingBox").classList.toggle("hidden", !isPending);
+    document.getElementById("authGoogleBtn").disabled = isPending;
+    document.getElementById("authGoogleBtnLabel").textContent = isPending
+      ? "กำลังรอยืนยันในเบราว์เซอร์..."
+      : "ดำเนินการต่อด้วย Google";
+
+    if (auth.googleStatus === "error" && auth.googleError) {
+      errEl.textContent = auth.googleError;
+      errEl.classList.remove("hidden");
+    }
   }
 
   function renderProjectSelector() {
@@ -811,8 +841,79 @@
     document.getElementById("browserToggleBtn").addEventListener("click", () => openSettings("sync"));
 
     // Auth Modal Events
+    let googlePollTimer = null;
+    function stopGooglePoll() {
+      if (googlePollTimer) { clearInterval(googlePollTimer); googlePollTimer = null; }
+    }
+    function startGooglePoll() {
+      stopGooglePoll();
+      googlePollTimer = setInterval(async () => {
+        try {
+          const st = await bridge.invoke("status");
+          state.status = st;
+          const gs = st.auth?.googleStatus || "idle";
+          renderWelcome();
+          renderAuthModal();
+          if (gs === "success") {
+            stopGooglePoll();
+            toast(`เข้าสู่ระบบด้วย Google สำเร็จ (${st.auth?.email || ""})`);
+          } else if (gs === "error" || gs === "idle") {
+            stopGooglePoll();
+          }
+        } catch {
+          stopGooglePoll();
+        }
+      }, 1500);
+    }
+
     document.getElementById("closeAuthModalBtn").addEventListener("click", () => {
       document.getElementById("authModal").classList.add("hidden");
+    });
+    document.getElementById("authGoogleConfigToggleBtn").addEventListener("click", () => {
+      document.getElementById("authGoogleConfigPane").classList.toggle("hidden");
+    });
+    document.getElementById("openGoogleConsoleBtn").addEventListener("click", () => {
+      bridge.invoke("open:url", { url: "https://console.cloud.google.com/apis/credentials", preferExtension: false })
+        .catch((err) => toast(err.message, true));
+    });
+    document.getElementById("saveGoogleConfigBtn").addEventListener("click", async () => {
+      const clientId = document.getElementById("googleClientIdInput").value.trim();
+      const clientSecret = document.getElementById("googleClientSecretInput").value.trim();
+      try {
+        const res = await bridge.invoke("auth:googleConfigSave", { clientId, clientSecret });
+        state.status = res.status;
+        document.getElementById("googleClientSecretInput").value = "";
+        document.getElementById("authGoogleConfigPane").classList.add("hidden");
+        renderAuthModal();
+        toast(clientId ? "บันทึก Google OAuth Client ID แล้ว — กดปุ่ม Google ได้เลย" : "ล้างค่า Google Client ID แล้ว");
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+    document.getElementById("authGoogleBtn").addEventListener("click", async () => {
+      const errEl = document.getElementById("authErrorText");
+      errEl.classList.add("hidden");
+      try {
+        const res = await bridge.invoke("auth:googleStart", {});
+        state.status.auth = res.auth;
+        renderAuthModal();
+        startGooglePoll();
+        toast("เปิดเบราว์เซอร์สำหรับเข้าสู่ระบบด้วย Google แล้ว");
+      } catch (err) {
+        document.getElementById("authGoogleConfigPane").classList.remove("hidden");
+        errEl.textContent = err.message || "กรุณาตั้งค่า Google Desktop Client ID ก่อน";
+        errEl.classList.remove("hidden");
+      }
+    });
+    document.getElementById("authGoogleCancelBtn").addEventListener("click", async () => {
+      stopGooglePoll();
+      try {
+        const res = await bridge.invoke("auth:googleCancel");
+        state.status = res.status;
+        renderAuthModal();
+      } catch (err) {
+        toast(err.message, true);
+      }
     });
     document.getElementById("authTabLogin").addEventListener("click", () => {
       state.authMode = "login";
@@ -846,6 +947,7 @@
       }
     });
     document.getElementById("authLogoutBtn").addEventListener("click", async () => {
+      stopGooglePoll();
       try {
         const res = await bridge.invoke("auth:logout");
         state.status = res.status;

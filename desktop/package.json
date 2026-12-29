@@ -7,8 +7,10 @@
   "scripts": {
     "start": "electron .",
     "start:bridge": "node server.mjs",
-    "build:exe": "electron-builder --win portable --publish never",
-    "build:installer": "electron-builder --win nsis --publish never"
+    "build:exe": "electron-builder --win nsis --x64 --publish never",
+    "build:installer": "electron-builder --win nsis --x64 --publish never",
+    "build:portable": "electron-builder --win portable --x64 --publish never",
+    "build:all": "electron-builder --win nsis portable --x64 --publish never"
   },
   "engines": {
     "node": ">=20.0.0"
@@ -37,6 +39,12 @@
       "icon": "assets/icon.png",
       "target": [
         {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
           "target": "portable",
           "arch": [
             "x64"
@@ -50,7 +58,10 @@
     "nsis": {
       "artifactName": "AetherDeckAi-Desktop-Setup-${version}.exe",
       "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
       "allowToChangeInstallationDirectory": true,
+      "multiLanguageInstaller": true,
       "displayLanguageSelector": true,
       "installerLanguages": [
         "th_TH",
@@ -58,6 +69,7 @@
       ],
       "createDesktopShortcut": false,
       "createStartMenuShortcut": false,
+      "deleteAppDataOnUninstall": false,
       "runAfterFinish": true,
       "include": "build/installer.nsh"
     }
