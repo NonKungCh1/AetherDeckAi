@@ -42,6 +42,25 @@ function registerIpc() {
     return desktopCore.addWorkspaceRoot(result.filePaths[0]);
   });
 
+  ipcMain.handle("desktop:pickSkillFile", async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: "เลือกไฟล์ Skill (.md)",
+      properties: ["openFile"],
+      filters: [{ name: "Markdown Skill", extensions: ["md", "txt"] }]
+    });
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+      return { ok: true, canceled: true };
+    }
+    return desktopCore.importSkillFromFile(result.filePaths[0]);
+  });
+
+  ipcMain.handle("desktop:toggleMaximize", () => {
+    if (!mainWindow) return { ok: false };
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+    else mainWindow.maximize();
+    return { ok: true, maximized: mainWindow.isMaximized() };
+  });
+
   ipcMain.handle("desktop:quit", () => {
     app.quit();
     return { ok: true };

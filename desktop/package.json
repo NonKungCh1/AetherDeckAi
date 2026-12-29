@@ -28,6 +28,7 @@
       "electron-main.cjs",
       "preload.cjs",
       "server.mjs",
+      "mcp-catalog.mjs",
       "public/**/*",
       "assets/**/*",
       "package.json"

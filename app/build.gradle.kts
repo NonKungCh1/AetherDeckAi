@@ -13,6 +13,8 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
+    // Planned package rename: starting from version 2.4.0, switch applicationId to "com.nonkungch.AetherDeckAi"
+    // (update Firebase google-services.json and SHA-1 fingerprints at the same time).
     applicationId = "com.aistudio.omniai.nkchx"
     minSdk = 24
     targetSdk = 37

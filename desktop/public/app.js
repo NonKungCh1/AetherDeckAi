@@ -1,535 +1,760 @@
-const desktop = window.aetherDesktop;
-let token = "";
-let workspaceRoots = [];
-const expandedDirs = new Set();
-const openTabs = []; // { path, name, content, savedContent }
-let activeTabPath = "";
-let chatHistory = [];
-let toastTimer = null;
+(function () {
+  "use strict";
 
-function toast(msg) {
-  const el = document.getElementById("toast");
-  el.textContent = msg;
-  el.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
-}
-
-async function ipc(action, payload = {}) {
-  if (!desktop || typeof desktop.invoke !== "function") {
-    throw new Error("AetherDeckAi Desktop requires the native Electron desktop app.");
-  }
-  const data = await desktop.invoke(action, payload);
-  if (data && data.ok === false) {
-    throw new Error(data.error || "Action failed");
-  }
-  return data;
-}
-
-function detectLanguage(filePath) {
-  const ext = (filePath.split(".").pop() || "").toLowerCase();
-  const map = {
-    js: "JavaScript", mjs: "JavaScript", cjs: "JavaScript", ts: "TypeScript",
-    py: "Python", kt: "Kotlin", java: "Java", html: "HTML", css: "CSS",
-    json: "JSON", md: "Markdown", sh: "Shell", bat: "Batch", xml: "XML", yml: "YAML", yaml: "YAML"
+  const bridge = window.aetherDesktop || {
+    isElectron: false,
+    invoke: async () => { throw new Error("Electron IPC bridge unavailable"); },
+    pickFolder: async () => ({ ok: false, path: "" }),
+    pickSkillFile: async () => ({ ok: false, canceled: true }),
+    toggleMaximize: async () => ({ ok: false }),
+    quit: async () => ({ ok: false })
   };
-  return map[ext] || "Plain";
-}
 
-function baseName(p) {
-  return String(p || "").split(/[\\/]/).pop() || p;
-}
+  const state = {
+    view: "chat",
+    navHistory: ["chat"],
+    navIndex: 0,
+    status: {
+      displayName: "",
+      accountEmail: "",
+      workspaceRoots: [],
+      lanUrls: [],
+      pairingToken: "",
+      extensionConnected: false,
+      activeMcpCount: 0,
+      activeSkillCount: 0,
+      auditLogs: []
+    },
+    aiConfig: { provider: "ollama", baseUrl: "http://127.0.0.1:11434", model: "qwen2.5-coder:7b", hasApiKey: false, apiKeyPreview: "" },
+    conversations: [],
+    activeConvId: null,
+    messages: [],
+    showAllConvs: false,
+    convSearch: "",
+    sending: false,
+    attachedFile: null,
+    editorTabs: [],
+    activeTabPath: "",
+    expandedDirs: new Set()
+  };
 
-function updateLineNumbers() {
-  const ta = document.getElementById("editorContent");
-  const gutter = document.getElementById("lineNumbers");
-  const count = Math.max(1, ta.value.split("\n").length);
-  const lines = [];
-  for (let i = 1; i <= count; i++) lines.push(i);
-  gutter.textContent = lines.join("\n");
-  gutter.scrollTop = ta.scrollTop;
-}
-
-function updateCursorInfo() {
-  const ta = document.getElementById("editorContent");
-  const pos = ta.selectionStart || 0;
-  const before = ta.value.slice(0, pos).split("\n");
-  document.getElementById("sbCursor").textContent = `Ln ${before.length}, Col ${before[before.length - 1].length + 1}`;
-}
-
-function renderTabs() {
-  const list = document.getElementById("editorTabs");
-  list.innerHTML = "";
-  const welcome = document.getElementById("editorWelcome");
-  const container = document.getElementById("editorContainer");
-  const activeTab = openTabs.find((t) => t.path === activeTabPath);
-
-  if (!activeTab) {
-    welcome.classList.remove("hidden");
-    container.classList.add("hidden");
-    document.getElementById("sbFile").textContent = "No file open";
-    document.getElementById("sbLang").textContent = "Plain";
-    document.getElementById("activeFileCtxLabel").textContent = "แนบไฟล์ที่เปิดอยู่ (ไม่มี)";
-    return;
+  function el(tag, className, text) {
+    const n = document.createElement(tag);
+    if (className) n.className = className;
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    return n;
   }
 
-  welcome.classList.add("hidden");
-  container.classList.remove("hidden");
-  document.getElementById("sbFile").textContent = activeTab.path;
-  document.getElementById("sbLang").textContent = detectLanguage(activeTab.name);
-  document.getElementById("activeFileCtxLabel").textContent = `แนบไฟล์: ${activeTab.name}`;
+  let toastTimer = null;
+  function toast(msg, isError = false) {
+    const banner = document.getElementById("toastBanner");
+    banner.textContent = String(msg || "");
+    banner.classList.toggle("error", Boolean(isError));
+    banner.classList.remove("hidden");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => banner.classList.add("hidden"), 3400);
+  }
 
-  openTabs.forEach((tab) => {
-    const el = document.createElement("button");
-    el.type = "button";
-    el.className = `tab${tab.path === activeTabPath ? " active" : ""}`;
-    const label = document.createElement("span");
-    label.textContent = tab.name;
-    el.appendChild(label);
-    if (tab.content !== tab.savedContent) {
-      const dot = document.createElement("span");
-      dot.className = "dirty-dot";
-      el.appendChild(dot);
+  function relativeTime(ts) {
+    const diff = Math.max(0, Date.now() - Number(ts || 0));
+    const min = Math.floor(diff / 60000);
+    if (min < 1) return "now";
+    if (min < 60) return `${min}m`;
+    const hr = Math.floor(min / 60);
+    if (hr < 24) return `${hr}h`;
+    return `${Math.floor(hr / 24)}d`;
+  }
+
+  function getGreetingName() {
+    if (state.status.displayName && state.status.displayName.trim()) return state.status.displayName.trim();
+    if (state.status.accountEmail && state.status.accountEmail.includes("@")) {
+      return state.status.accountEmail.split("@")[0];
     }
-    const close = document.createElement("span");
-    close.className = "tab-close";
-    close.textContent = "×";
-    close.onclick = (e) => {
-      e.stopPropagation();
-      closeTab(tab.path);
-    };
-    el.appendChild(close);
-    el.onclick = () => selectTab(tab.path);
-    list.appendChild(el);
-  });
-}
-
-function selectTab(filePath) {
-  activeTabPath = filePath;
-  const tab = openTabs.find((t) => t.path === filePath);
-  if (tab) {
-    document.getElementById("editorContent").value = tab.content;
-    updateLineNumbers();
-    updateCursorInfo();
+    return "there";
   }
-  renderTabs();
-  highlightActiveTreeRow();
-}
 
-function closeTab(filePath) {
-  const idx = openTabs.findIndex((t) => t.path === filePath);
-  if (idx === -1) return;
-  openTabs.splice(idx, 1);
-  if (activeTabPath === filePath) {
-    activeTabPath = openTabs[Math.min(idx, openTabs.length - 1)]?.path || "";
-    if (activeTabPath) {
-      selectTab(activeTabPath);
+  const plugins = window.AetherPlugins.createPluginsController({
+    invoke: bridge.invoke,
+    pickSkillFile: bridge.pickSkillFile,
+    toast,
+    onCountsChanged: ({ activeMcpCount, activeSkillCount }) => {
+      state.status.activeMcpCount = activeMcpCount;
+      state.status.activeSkillCount = activeSkillCount;
+      renderBadges();
+    }
+  });
+
+  function renderBadges() {
+    const total = (state.status.activeMcpCount || 0) + (state.status.activeSkillCount || 0);
+    const navBadge = document.getElementById("pluginsActiveBadge");
+    navBadge.textContent = String(total);
+    navBadge.classList.toggle("hidden", total === 0);
+
+    const chip = document.getElementById("composerPluginChip");
+    if (total > 0) {
+      chip.textContent = `MCP ${state.status.activeMcpCount || 0} · Skill ${state.status.activeSkillCount || 0}`;
+      chip.classList.remove("hidden");
+    } else {
+      chip.classList.add("hidden");
+    }
+
+    const extConnected = Boolean(state.status.extensionConnected);
+    const browserBtn = document.getElementById("browserToggleBtn");
+    browserBtn.classList.toggle("connected", extConnected);
+
+    const topPill = document.getElementById("topStatusPill");
+    topPill.textContent = extConnected ? "Extension Connected" : "Local Ready";
+    topPill.classList.toggle("online", extConnected);
+
+    const dot = document.getElementById("settingsDot");
+    const aiReady = state.aiConfig.provider === "ollama" || state.aiConfig.hasApiKey;
+    dot.classList.toggle("ready", aiReady);
+  }
+
+  function renderWelcome() {
+    document.getElementById("welcomeTitle").textContent = `Welcome back, ${getGreetingName()}. Where should we pick up?`;
+    const label = `${state.aiConfig.provider.toUpperCase()} · ${state.aiConfig.model || "No model"}`;
+    document.getElementById("modelSelectorLabel").textContent = label;
+  }
+
+  function renderProjectSelector() {
+    const select = document.getElementById("composerProjectSelect");
+    const prev = select.value;
+    select.textContent = "";
+    select.appendChild(new Option("No Project", ""));
+    (state.status.workspaceRoots || []).forEach((root) => {
+      const parts = root.replace(/[\\/]+$/, "").split(/[\\/]/);
+      const name = parts[parts.length - 1] || root;
+      select.appendChild(new Option(name, root));
+    });
+    select.appendChild(new Option("+ Open Folder...", "__add__"));
+    if (prev && (state.status.workspaceRoots || []).includes(prev)) select.value = prev;
+  }
+
+  function setView(viewName, pushHistory = true) {
+    state.view = viewName;
+    if (pushHistory && state.navHistory[state.navIndex] !== viewName) {
+      state.navHistory = state.navHistory.slice(0, state.navIndex + 1);
+      state.navHistory.push(viewName);
+      state.navIndex = state.navHistory.length - 1;
+    }
+    const map = { chat: "viewChat", plugins: "viewPlugins", automations: "viewAutomations", editor: "viewEditor" };
+    Object.entries(map).forEach(([k, id]) => {
+      document.getElementById(id).classList.toggle("active", k === viewName);
+    });
+    document.getElementById("navAutomationsBtn").classList.toggle("active", viewName === "automations");
+    document.getElementById("navPluginsBtn").classList.toggle("active", viewName === "plugins");
+    document.getElementById("composerModeSelect").value = viewName === "editor" ? "editor" : "computer";
+
+    if (viewName === "plugins") plugins.refresh().catch((e) => toast(e.message, true));
+    if (viewName === "editor") loadFileTree().catch((e) => toast(e.message, true));
+  }
+
+  function renderConversations() {
+    const list = document.getElementById("conversationList");
+    const moreBtn = document.getElementById("toggleMoreConvsBtn");
+    list.textContent = "";
+    const q = state.convSearch.trim().toLowerCase();
+    const filtered = state.conversations.filter((c) => !q || String(c.title || "").toLowerCase().includes(q));
+    if (filtered.length === 0) {
+      list.appendChild(el("div", "conv-empty", q ? "No matching chats" : "No conversations yet"));
+      moreBtn.classList.add("hidden");
       return;
     }
+    const limit = state.showAllConvs ? filtered.length : 7;
+    filtered.slice(0, limit).forEach((conv) => {
+      const row = el("div", "conv-item" + (conv.id === state.activeConvId ? " active" : ""));
+      row.appendChild(el("span", "conv-title", conv.title || "New Conversation"));
+      row.appendChild(el("span", "conv-time", relativeTime(conv.updatedAt)));
+      const del = el("button", "conv-del", "×");
+      del.title = "Delete conversation";
+      del.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const res = await bridge.invoke("conversations:delete", { id: conv.id });
+        state.conversations = res.conversations || [];
+        if (state.activeConvId === conv.id) startNewConversation();
+        renderConversations();
+      });
+      row.appendChild(del);
+      row.addEventListener("click", () => {
+        state.activeConvId = conv.id;
+        state.messages = Array.isArray(conv.messages) ? conv.messages.slice() : [];
+        setView("chat");
+        renderMessages();
+        renderConversations();
+      });
+      list.appendChild(row);
+    });
+    if (filtered.length > 7) {
+      moreBtn.classList.remove("hidden");
+      moreBtn.textContent = state.showAllConvs ? "Show Less" : `Show More (${filtered.length - 7})`;
+    } else {
+      moreBtn.classList.add("hidden");
+    }
   }
-  renderTabs();
-}
 
-async function openFile(filePath) {
-  const existing = openTabs.find((t) => t.path === filePath);
-  if (existing) {
-    selectTab(filePath);
-    return;
+  function renderAttachments() {
+    const wrap = document.getElementById("composerAttachments");
+    wrap.textContent = "";
+    if (!state.attachedFile) {
+      wrap.classList.add("hidden");
+      return;
+    }
+    wrap.classList.remove("hidden");
+    const chip = el("span", "attach-chip", `📄 ${state.attachedFile.name}`);
+    const rm = el("button", "", "×");
+    rm.addEventListener("click", () => { state.attachedFile = null; renderAttachments(); });
+    chip.appendChild(rm);
+    wrap.appendChild(chip);
   }
-  try {
-    const data = await ipc("files:read", { path: filePath });
-    openTabs.push({ path: data.path, name: baseName(data.path), content: data.content, savedContent: data.content });
-    selectTab(data.path);
-  } catch (e) {
-    toast(e.message);
-  }
-}
 
-async function saveActiveFile() {
-  const tab = openTabs.find((t) => t.path === activeTabPath);
-  if (!tab) return toast("ยังไม่ได้เปิดไฟล์");
-  try {
-    const content = document.getElementById("editorContent").value;
-    await ipc("files:write", { path: tab.path, content });
-    tab.content = content;
-    tab.savedContent = content;
-    renderTabs();
-    toast(`บันทึก ${tab.name} แล้ว`);
-  } catch (e) {
-    toast(e.message);
-  }
-}
-
-function highlightActiveTreeRow() {
-  document.querySelectorAll(".tree-row").forEach((r) => {
-    r.classList.toggle("active", r.dataset.path === activeTabPath);
-  });
-}
-
-async function renderTreeLevel(container, dirPath, depth) {
-  const data = await ipc("files:tree", { path: dirPath });
-  for (const ent of data.entries) {
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = `tree-row${ent.isDir ? " dir" : ""}${ent.path === activeTabPath ? " active" : ""}`;
-    row.style.paddingLeft = `${8 + depth * 12}px`;
-    row.dataset.path = ent.path;
-
-    const icon = document.createElement("span");
-    icon.className = "tree-icon";
-    icon.textContent = ent.isDir ? (expandedDirs.has(ent.path) ? "▾" : "▸") : "·";
-    const name = document.createElement("span");
-    name.className = "tree-name";
-    name.textContent = ent.name;
-    row.append(icon, name);
-
-    row.onclick = async () => {
-      if (ent.isDir) {
-        if (expandedDirs.has(ent.path)) expandedDirs.delete(ent.path);
-        else expandedDirs.add(ent.path);
-        await refreshFileTree();
-      } else {
-        await openFile(ent.path);
+  function renderMessages() {
+    const welcome = document.getElementById("welcomeScreen");
+    const box = document.getElementById("chatMessages");
+    box.textContent = "";
+    if (state.messages.length === 0) {
+      welcome.classList.remove("hidden");
+      box.classList.add("hidden");
+      return;
+    }
+    welcome.classList.add("hidden");
+    box.classList.remove("hidden");
+    state.messages.forEach((m) => {
+      const row = el("div", `msg-row ${m.role === "user" ? "user" : m.isError ? "error" : "assistant"}`);
+      row.appendChild(el("div", "msg-bubble", m.content || ""));
+      if (Array.isArray(m.toolSteps) && m.toolSteps.length > 0) {
+        const steps = el("div", "tool-steps");
+        m.toolSteps.forEach((st) => {
+          const ok = st.result && st.result.ok !== false;
+          steps.appendChild(el("span", `tool-chip ${ok ? "ok" : "fail"}`, `${ok ? "✓" : "✕"} ${st.tool}`));
+        });
+        row.appendChild(steps);
       }
-    };
-    container.appendChild(row);
-    if (ent.isDir && expandedDirs.has(ent.path)) {
-      await renderTreeLevel(container, ent.path, depth + 1);
-    }
-  }
-}
-
-async function refreshFileTree() {
-  const tree = document.getElementById("fileTree");
-  tree.innerHTML = "";
-  try {
-    await renderTreeLevel(tree, "", 0);
-  } catch (e) {
-    tree.textContent = e.message;
-  }
-}
-
-function renderStatus(data) {
-  if (data.pairingToken) token = data.pairingToken;
-  if (Array.isArray(data.workspaceRoots)) {
-    workspaceRoots = data.workspaceRoots;
-    document.getElementById("workspaceRoots").value = workspaceRoots.join("\n");
-    document.getElementById("activeWorkspaceLabel").textContent = baseName(workspaceRoots[0] || "Workspace");
-    if (workspaceRoots[0] && expandedDirs.size === 0) expandedDirs.add(workspaceRoots[0]);
-  }
-  document.getElementById("pairingToken").textContent = token || "-";
-  document.getElementById("accountEmail").value = data.accountEmail || "";
-
-  const ext = document.getElementById("extStatus");
-  if (data.extensionConnected) {
-    ext.textContent = "Ext: Live";
-    ext.className = "status-pill status-pill--on";
-  } else {
-    ext.textContent = "Ext: Offline";
-    ext.className = "status-pill status-pill--off";
-  }
-
-  const lan = document.getElementById("lanUrls");
-  lan.innerHTML = "";
-  (data.lanUrls || []).forEach((u) => {
-    const c = document.createElement("code");
-    c.textContent = u;
-    lan.appendChild(c);
-  });
-
-  const apps = document.getElementById("appButtons");
-  apps.innerHTML = "";
-  (data.allowedApps || []).forEach((app) => {
-    const btn = document.createElement("button");
-    btn.className = "btn btn--ghost btn--xs";
-    btn.type = "button";
-    btn.textContent = app;
-    btn.onclick = async () => {
-      try {
-        await ipc("open:app", { app });
-        toast(`เปิด ${app} แล้ว`);
-      } catch (e) { toast(e.message); }
-    };
-    apps.appendChild(btn);
-  });
-
-  const logs = document.getElementById("auditLogs");
-  logs.innerHTML = "";
-  (data.auditLogs || []).slice(0, 40).forEach((l) => {
-    const div = document.createElement("div");
-    div.className = `log-item${l.ok ? "" : " err"}`;
-    div.textContent = `[${l.at.slice(11, 19)}] ${l.action}: ${l.detail}`;
-    logs.appendChild(div);
-  });
-}
-
-let initialized = false;
-async function loadStatus() {
-  try {
-    const data = await ipc("status");
-    renderStatus(data);
-    if (!initialized) {
-      initialized = true;
-      await refreshFileTree();
-      await loadAiConfig();
-    }
-  } catch (e) {
-    toast(e.message);
-  }
-}
-
-async function loadAiConfig() {
-  try {
-    const cfg = await ipc("ai:getConfig");
-    document.getElementById("aiProvider").value = cfg.provider || "ollama";
-    document.getElementById("aiBaseUrl").value = cfg.baseUrl || "http://127.0.0.1:11434";
-    document.getElementById("aiModel").value = cfg.model || "";
-    document.getElementById("aiKeyState").textContent = cfg.hasApiKey ? `(บันทึกแล้ว ${cfg.apiKeyPreview})` : "(ยังไม่มี)";
-    document.getElementById("agentModelBadge").textContent = cfg.model || cfg.provider || "ai";
-  } catch { /* ignore */ }
-}
-
-function appendMessage(role, text, toolSteps = []) {
-  const wrap = document.getElementById("agentMessages");
-  const div = document.createElement("div");
-  div.className = `msg msg--${role}`;
-  div.textContent = text;
-  if (toolSteps && toolSteps.length > 0) {
-    const toolsRow = document.createElement("div");
-    toolSteps.forEach((step) => {
-      const b = document.createElement("span");
-      b.className = `tool-badge${step.result?.ok === false ? " fail" : ""}`;
-      b.textContent = `${step.result?.ok === false ? "✗" : "✓"} ${step.tool}`;
-      toolsRow.appendChild(b);
+      if (m.meta) row.appendChild(el("div", "msg-meta", m.meta));
+      box.appendChild(row);
     });
-    div.appendChild(toolsRow);
+    const stage = document.getElementById("chatStage");
+    stage.scrollTop = stage.scrollHeight;
   }
-  wrap.appendChild(div);
-  wrap.scrollTop = wrap.scrollHeight;
-}
 
-async function sendAgentMessage(presetText = null) {
-  const input = document.getElementById("agentInput");
-  const prompt = (presetText ?? input.value).trim();
-  if (!prompt) return;
-  if (!presetText) input.value = "";
-  appendMessage("user", prompt);
-  chatHistory.push({ role: "user", content: prompt });
+  function startNewConversation() {
+    state.activeConvId = null;
+    state.messages = [];
+    setView("chat");
+    renderMessages();
+    renderConversations();
+    document.getElementById("composerInput").focus();
+  }
 
-  const sendBtn = document.getElementById("agentSendBtn");
-  sendBtn.disabled = true;
-  sendBtn.textContent = "กำลังคิด...";
+  async function persistConversation() {
+    if (state.messages.length === 0) return;
+    if (!state.activeConvId) state.activeConvId = "conv_" + Date.now();
+    const firstUser = state.messages.find((m) => m.role === "user");
+    const title = firstUser ? String(firstUser.content).replace(/\s+/g, " ").slice(0, 48) : "New Conversation";
+    const res = await bridge.invoke("conversations:save", {
+      conversation: { id: state.activeConvId, title, messages: state.messages }
+    });
+    state.conversations = res.conversations || [];
+    renderConversations();
+  }
 
-  try {
-    const tab = openTabs.find((t) => t.path === activeTabPath);
-    const activeFile = document.getElementById("attachActiveFile").checked && tab
-      ? { path: tab.path, content: document.getElementById("editorContent").value }
-      : null;
-    const res = await ipc("ai:chat", { messages: chatHistory, activeFile });
-    chatHistory.push({ role: "assistant", content: res.reply });
-    appendMessage("ai", res.reply, res.toolSteps || []);
-    if ((res.toolSteps || []).some((s) => s.tool === "write_file" && s.result?.ok)) {
-      await refreshFileTree();
+  async function sendMessage() {
+    const input = document.getElementById("composerInput");
+    const text = input.value.trim();
+    if (!text || state.sending) return;
+
+    if (text === "/new") { input.value = ""; return startNewConversation(); }
+    if (text === "/plugins") { input.value = ""; return setView("plugins"); }
+    if (text === "/automations") { input.value = ""; return setView("automations"); }
+    if (text === "/editor") { input.value = ""; return setView("editor"); }
+
+    input.value = "";
+    state.messages.push({ role: "user", content: text });
+    renderMessages();
+
+    const sendBtn = document.getElementById("sendMessageBtn");
+    state.sending = true;
+    sendBtn.disabled = true;
+    try {
+      const activeFile = state.attachedFile
+        ? { path: state.attachedFile.path, content: state.attachedFile.content }
+        : null;
+      const res = await bridge.invoke("ai:chat", {
+        messages: state.messages.map((m) => ({ role: m.role, content: m.content })),
+        activeFile
+      });
+      state.messages.push({
+        role: "assistant",
+        content: res.reply || "(empty reply)",
+        toolSteps: res.toolSteps || [],
+        meta: `${res.provider} · ${res.model}`
+      });
+      await persistConversation();
+    } catch (err) {
+      state.messages.push({ role: "assistant", isError: true, content: err.message || "ส่งข้อความไม่สำเร็จ" });
+    } finally {
+      state.sending = false;
+      sendBtn.disabled = false;
+      renderMessages();
     }
-  } catch (e) {
-    appendMessage("err", e.message);
-  } finally {
-    sendBtn.disabled = false;
-    sendBtn.textContent = "ส่งคำสั่ง";
   }
-}
 
-async function runSearch(query) {
-  switchPanel("search");
-  document.getElementById("fileQuery").value = query;
-  try {
-    const data = await ipc("files:search", { q: query });
-    const list = document.getElementById("fileResults");
-    list.innerHTML = "";
-    data.files.forEach((f) => {
-      const btn = document.createElement("button");
+  // Automations
+  const AUTOMATIONS = [
+    { title: "Open VS Code", desc: "เปิดโปรแกรม Visual Studio Code บนเครื่อง", run: () => bridge.invoke("open:app", { app: "vscode" }) },
+    { title: "Open File Explorer", desc: "เปิดโฟลเดอร์ไฟล์ของระบบ", run: () => bridge.invoke("open:app", { app: "explorer" }) },
+    { title: "Open Terminal", desc: "เปิดหน้าต่าง Command Prompt / Terminal", run: () => bridge.invoke("open:app", { app: "terminal" }) },
+    { title: "Open Chrome", desc: "เปิดเบราว์เซอร์ Google Chrome", run: () => bridge.invoke("open:app", { app: "chrome" }) },
+    { title: "List Browser Tabs", desc: "ดึงรายการแท็บที่เปิดอยู่ผ่าน Extension", run: () => bridge.invoke("browser:command", { action: "list_tabs" }) },
+    { title: "Read Active Tab", desc: "อ่านเนื้อหาหน้าเว็บปัจจุบันผ่าน Extension", run: () => bridge.invoke("browser:command", { action: "read_page" }) },
+    { title: "Scan Workspace Files", desc: "ค้นหารายชื่อไฟล์ในโฟลเดอร์ที่อนุญาต", run: () => bridge.invoke("files:search", { q: "" }) },
+    { title: "Open Calculator", desc: "เปิดเครื่องคิดเลขของระบบ", run: () => bridge.invoke("open:app", { app: "calculator" }) }
+  ];
+
+  function renderAutomations() {
+    const grid = document.getElementById("automationGrid");
+    grid.textContent = "";
+    AUTOMATIONS.forEach((a) => {
+      const card = el("button", "auto-card");
+      card.type = "button";
+      card.appendChild(el("div", "auto-card-title", a.title));
+      card.appendChild(el("div", "auto-card-desc", a.desc));
+      card.addEventListener("click", async () => {
+        try {
+          const res = await a.run();
+          if (res.count !== undefined) toast(`${a.title}: พบ ${res.count} ไฟล์`);
+          else if (res.result && Array.isArray(res.result.tabs)) toast(`เปิดอยู่ ${res.result.tabs.length} แท็บ`);
+          else toast(`ทำงาน "${a.title}" สำเร็จ`);
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+      grid.appendChild(card);
+    });
+  }
+
+  // Integrated Code Editor
+  async function loadFileTree(parentEl, dirPath = "", depth = 0) {
+    const target = parentEl || document.getElementById("editorFileTree");
+    if (!parentEl) target.textContent = "";
+    const res = await bridge.invoke("files:tree", { path: dirPath });
+    (res.entries || []).forEach((ent) => {
+      const row = el("div", "tree-row" + (state.activeTabPath === ent.path ? " active" : ""));
+      row.style.paddingLeft = `${8 + depth * 14}px`;
+      row.textContent = `${ent.isDir ? (state.expandedDirs.has(ent.path) ? "▾ " : "▸ ") : "· "}${ent.name}`;
+      row.addEventListener("click", async () => {
+        if (ent.isDir) {
+          if (state.expandedDirs.has(ent.path)) state.expandedDirs.delete(ent.path);
+          else state.expandedDirs.add(ent.path);
+          await loadFileTree();
+        } else {
+          await openEditorFile(ent.path);
+        }
+      });
+      target.appendChild(row);
+      if (ent.isDir && state.expandedDirs.has(ent.path)) {
+        const sub = el("div", "");
+        target.appendChild(sub);
+        loadFileTree(sub, ent.path, depth + 1).catch(() => {});
+      }
+    });
+  }
+
+  async function openEditorFile(filePath) {
+    let tab = state.editorTabs.find((t) => t.path === filePath);
+    if (!tab) {
+      const res = await bridge.invoke("files:read", { path: filePath });
+      const parts = filePath.split(/[\\/]/);
+      tab = { path: filePath, name: parts[parts.length - 1] || filePath, content: res.content || "", dirty: false };
+      state.editorTabs.push(tab);
+    }
+    state.activeTabPath = tab.path;
+    renderEditor();
+  }
+
+  function updateGutter(text) {
+    const lines = String(text || "").split("\n").length;
+    document.getElementById("editorGutter").textContent = Array.from({ length: lines }, (_, i) => i + 1).join("\n");
+  }
+
+  function renderEditor() {
+    const tabsBar = document.getElementById("editorTabs");
+    tabsBar.textContent = "";
+    state.editorTabs.forEach((tab) => {
+      const btn = el("button", "editor-tab" + (tab.path === state.activeTabPath ? " active" : ""));
       btn.type = "button";
-      btn.className = "search-row";
-      const nm = document.createElement("span");
-      nm.textContent = f.name;
-      const pt = document.createElement("small");
-      pt.textContent = f.path;
-      btn.append(nm, pt);
-      btn.onclick = () => openFile(f.path);
-      list.appendChild(btn);
+      btn.appendChild(el("span", "", (tab.dirty ? "● " : "") + tab.name));
+      const x = el("span", "close-x", "×");
+      x.addEventListener("click", (e) => {
+        e.stopPropagation();
+        state.editorTabs = state.editorTabs.filter((t) => t.path !== tab.path);
+        if (state.activeTabPath === tab.path) state.activeTabPath = state.editorTabs[0]?.path || "";
+        renderEditor();
+      });
+      btn.appendChild(x);
+      btn.addEventListener("click", () => { state.activeTabPath = tab.path; renderEditor(); });
+      tabsBar.appendChild(btn);
     });
-    toast(`พบ ${data.count} ไฟล์`);
-  } catch (e) { toast(e.message); }
-}
-
-function switchPanel(name) {
-  document.querySelectorAll(".act-btn[data-panel]").forEach((b) => b.classList.toggle("active", b.dataset.panel === name));
-  document.querySelectorAll(".side-panel").forEach((p) => p.classList.toggle("active", p.dataset.panel === name));
-}
-
-async function pickFolder() {
-  try {
-    const res = await desktop.pickFolder();
-    if (res && res.path) {
-      workspaceRoots = res.workspaceRoots || workspaceRoots;
-      expandedDirs.add(res.path);
-      document.getElementById("activeWorkspaceLabel").textContent = baseName(res.path);
-      await refreshFileTree();
-      toast(`เปิดโฟลเดอร์ ${baseName(res.path)} แล้ว`);
+    const active = state.editorTabs.find((t) => t.path === state.activeTabPath);
+    const empty = document.getElementById("editorEmptyState");
+    const gutter = document.getElementById("editorGutter");
+    const area = document.getElementById("editorTextarea");
+    if (!active) {
+      empty.classList.remove("hidden");
+      gutter.classList.add("hidden");
+      area.classList.add("hidden");
+      document.getElementById("editorFilePathLabel").textContent = "No file open";
+      document.getElementById("editorDirtyLabel").textContent = "";
+      return;
     }
-  } catch (e) { toast(e.message); }
-}
-
-async function createItem(isDir) {
-  const root = workspaceRoots[0];
-  if (!root) return toast("กรุณาเพิ่มโฟลเดอร์ Workspace ก่อน");
-  const name = prompt(isDir ? "ชื่อโฟลเดอร์ใหม่:" : "ชื่อไฟล์ใหม่ (เช่น hello.js, app.py):");
-  if (!name || !name.trim()) return;
-  const sep = root.includes("\\") ? "\\" : "/";
-  const target = `${root.replace(/[\\/]+$/, "")}${sep}${name.trim()}`;
-  try {
-    await ipc("files:create", { path: target, isDir });
-    await refreshFileTree();
-    if (!isDir) await openFile(target);
-    toast(`สร้าง ${name.trim()} แล้ว`);
-  } catch (e) { toast(e.message); }
-}
-
-function openModal(id) { document.getElementById(id).classList.remove("hidden"); }
-function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
-
-// Wire Events
-document.querySelectorAll(".act-btn[data-panel]").forEach((b) => { b.onclick = () => switchPanel(b.dataset.panel); });
-document.querySelectorAll(".modal-close").forEach((b) => { b.onclick = () => closeModal(b.dataset.close); });
-document.querySelectorAll(".modal").forEach((m) => { m.onclick = (e) => { if (e.target === m) m.classList.add("hidden"); }; });
-document.getElementById("toggleAgentBtn").onclick = () => {
-  document.getElementById("agentPane").classList.toggle("hidden");
-  document.querySelector(".ide-body").classList.toggle("no-agent");
-};
-document.getElementById("openPairingBtn").onclick = () => openModal("pairingModal");
-document.getElementById("openAiSettingsBtn").onclick = () => openModal("aiModal");
-document.getElementById("agentSettingsBtn").onclick = () => openModal("aiModal");
-document.getElementById("welcomeAiBtn").onclick = () => openModal("aiModal");
-document.getElementById("welcomeOpenFolderBtn").onclick = pickFolder;
-document.getElementById("pickFolderTopBtn").onclick = pickFolder;
-document.getElementById("addWorkspaceBtn").onclick = pickFolder;
-document.getElementById("newFileBtn").onclick = () => createItem(false);
-document.getElementById("welcomeNewFileBtn").onclick = () => createItem(false);
-document.getElementById("newFolderBtn").onclick = () => createItem(true);
-document.getElementById("refreshTreeBtn").onclick = refreshFileTree;
-document.getElementById("refreshLogsBtn").onclick = loadStatus;
-document.getElementById("saveFileBtn").onclick = saveActiveFile;
-document.getElementById("searchFilesBtn").onclick = () => runSearch(document.getElementById("fileQuery").value.trim());
-document.getElementById("globalSearchInput").onkeydown = (e) => { if (e.key === "Enter") runSearch(e.target.value.trim()); };
-document.getElementById("copyTokenBtn").onclick = () => { navigator.clipboard?.writeText(token); toast("คัดลอก Pairing Token แล้ว"); };
-document.getElementById("sbCopyTokenBtn").onclick = () => { navigator.clipboard?.writeText(token); toast("คัดลอก Pairing Token แล้ว"); };
-document.getElementById("clearChatBtn").onclick = () => {
-  chatHistory = [];
-  document.getElementById("agentMessages").innerHTML = "";
-  appendMessage("sys", "เริ่มบทสนทนาใหม่แล้ว");
-};
-document.querySelectorAll(".prompt-chip").forEach((c) => { c.onclick = () => sendAgentMessage(c.dataset.prompt); });
-document.getElementById("agentSendBtn").onclick = () => sendAgentMessage();
-document.getElementById("agentInput").onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendAgentMessage(); };
-
-const editorEl = document.getElementById("editorContent");
-editorEl.oninput = () => {
-  const tab = openTabs.find((t) => t.path === activeTabPath);
-  if (tab) tab.content = editorEl.value;
-  updateLineNumbers();
-  renderTabs();
-};
-editorEl.onscroll = () => { document.getElementById("lineNumbers").scrollTop = editorEl.scrollTop; };
-editorEl.onclick = updateCursorInfo;
-editorEl.onkeyup = updateCursorInfo;
-editorEl.onkeydown = (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-    e.preventDefault();
-    saveActiveFile();
-  } else if (e.key === "Tab") {
-    e.preventDefault();
-    const s = editorEl.selectionStart;
-    editorEl.value = editorEl.value.slice(0, s) + "  " + editorEl.value.slice(editorEl.selectionEnd);
-    editorEl.selectionStart = editorEl.selectionEnd = s + 2;
-    editorEl.oninput();
+    empty.classList.add("hidden");
+    gutter.classList.remove("hidden");
+    area.classList.remove("hidden");
+    area.value = active.content;
+    updateGutter(active.content);
+    document.getElementById("editorFilePathLabel").textContent = active.path;
+    document.getElementById("editorDirtyLabel").textContent = active.dirty ? "Unsaved changes" : "Saved";
   }
-};
 
-document.getElementById("saveAccountBtn").onclick = async () => {
-  try {
-    const accountEmail = document.getElementById("accountEmail").value.trim();
-    const roots = document.getElementById("workspaceRoots").value.split("\n").map((s) => s.trim()).filter(Boolean);
-    await ipc("account:save", { accountEmail, workspaceRoots: roots });
-    toast("บันทึกการตั้งค่าแล้ว");
-    await loadStatus();
-    await refreshFileTree();
-  } catch (e) { toast(e.message); }
-};
-document.getElementById("rotateTokenBtn").onclick = async () => {
-  try {
-    const res = await ipc("token:rotate");
-    token = res.pairingToken;
-    toast("สุ่ม Token ใหม่แล้ว — อัปเดตในมือถือและ Extension ด้วย");
-    loadStatus();
-  } catch (e) { toast(e.message); }
-};
-
-document.getElementById("aiProvider").onchange = (e) => {
-  const defaults = {
-    ollama: ["http://127.0.0.1:11434", "qwen2.5-coder:7b"],
-    gemini: ["https://generativelanguage.googleapis.com", "gemini-2.5-flash"],
-    openai: ["https://api.openai.com", "gpt-4o-mini"],
-    deepseek: ["https://api.deepseek.com", "deepseek-chat"],
-    openrouter: ["https://openrouter.ai/api", "openai/gpt-4o-mini"]
-  };
-  const d = defaults[e.target.value];
-  if (d) {
-    document.getElementById("aiBaseUrl").value = d[0];
-    document.getElementById("aiModel").value = d[1];
+  async function saveActiveEditorFile() {
+    const active = state.editorTabs.find((t) => t.path === state.activeTabPath);
+    if (!active) return;
+    await bridge.invoke("files:write", { path: active.path, content: active.content });
+    active.dirty = false;
+    renderEditor();
+    toast(`บันทึก ${active.name} แล้ว`);
   }
-};
-document.getElementById("saveAiBtn").onclick = async () => {
-  try {
-    await ipc("ai:saveConfig", {
-      provider: document.getElementById("aiProvider").value,
-      baseUrl: document.getElementById("aiBaseUrl").value.trim(),
-      model: document.getElementById("aiModel").value.trim(),
-      apiKey: document.getElementById("aiApiKey").value.trim()
+
+  // Settings Modal
+  function openSettings(tabName = "general") {
+    document.getElementById("settingsModal").classList.remove("hidden");
+    switchSettingsTab(tabName);
+    fillSettingsFields();
+  }
+
+  function switchSettingsTab(tabName) {
+    document.querySelectorAll("[data-settings-tab]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.settingsTab === tabName);
     });
-    document.getElementById("aiApiKey").value = "";
-    await loadAiConfig();
-    closeModal("aiModal");
-    toast("บันทึก AI Settings แล้ว");
-  } catch (e) { toast(e.message); }
-};
-document.getElementById("clearAiKeyBtn").onclick = async () => {
-  try {
-    await ipc("ai:saveConfig", { clearApiKey: true });
-    await loadAiConfig();
-    toast("ลบ API Key แล้ว");
-  } catch (e) { toast(e.message); }
-};
-
-document.getElementById("openUrlBtn").onclick = async () => {
-  try {
-    const data = await ipc("open:url", { url: document.getElementById("urlInput").value.trim() });
-    document.getElementById("browserResult").textContent = JSON.stringify(data, null, 2);
-    toast(`เปิดเว็บผ่าน ${data.via}`);
-  } catch (e) { toast(e.message); }
-};
-async function runBrowser(payload) {
-  try {
-    const data = await ipc("browser:command", payload);
-    document.getElementById("browserResult").textContent = JSON.stringify(data.result, null, 2);
-  } catch (e) {
-    document.getElementById("browserResult").textContent = "Error: " + e.message;
-    toast(e.message);
+    document.getElementById("settingsGeneralPane").classList.toggle("active", tabName === "general");
+    document.getElementById("settingsAiPane").classList.toggle("active", tabName === "ai");
+    document.getElementById("settingsSyncPane").classList.toggle("active", tabName === "sync");
   }
-}
-document.getElementById("readPageBtn").onclick = () => runBrowser({ action: "read_page" });
-document.getElementById("listTabsBtn").onclick = () => runBrowser({ action: "list_tabs" });
-document.getElementById("scrollDownBtn").onclick = () => runBrowser({ action: "scroll", direction: "down" });
-document.getElementById("quitBtn").onclick = () => desktop?.quit();
 
-loadStatus();
-setInterval(loadStatus, 5000);
+  function fillSettingsFields() {
+    document.getElementById("settingDisplayName").value = state.status.displayName || "";
+    document.getElementById("settingAccountEmail").value = state.status.accountEmail || "";
+    document.getElementById("settingAiProvider").value = state.aiConfig.provider || "ollama";
+    document.getElementById("settingAiModel").value = state.aiConfig.model || "";
+    document.getElementById("settingAiBaseUrl").value = state.aiConfig.baseUrl || "";
+    document.getElementById("settingAiApiKey").value = "";
+    document.getElementById("aiKeyPreviewText").textContent = state.aiConfig.hasApiKey
+      ? `มีคีย์บันทึกไว้แล้ว (${state.aiConfig.apiKeyPreview})`
+      : "ยังไม่ได้บันทึก API Key";
+    document.getElementById("pairingTokenBox").textContent = state.status.pairingToken || "-";
+
+    const lanWrap = document.getElementById("lanUrlsList");
+    lanWrap.textContent = "";
+    (state.status.lanUrls || []).forEach((u) => lanWrap.appendChild(el("code", "mono-item", u)));
+
+    const rootsWrap = document.getElementById("workspaceRootsList");
+    rootsWrap.textContent = "";
+    (state.status.workspaceRoots || []).forEach((root) => {
+      const row = el("div", "plugin-row");
+      row.appendChild(el("div", "plugin-row-sub", root));
+      const rm = el("button", "btn-danger sm", "ลบ");
+      rm.addEventListener("click", async () => {
+        const next = state.status.workspaceRoots.filter((r) => r !== root);
+        if (next.length === 0) return toast("ต้องเหลืออย่างน้อย 1 โฟลเดอร์", true);
+        state.status = await bridge.invoke("account:save", { workspaceRoots: next });
+        renderProjectSelector();
+        fillSettingsFields();
+      });
+      row.appendChild(rm);
+      rootsWrap.appendChild(row);
+    });
+
+    document.getElementById("extensionStatusDetail").textContent = state.status.extensionConnected
+      ? `เชื่อมต่อแล้ว (${state.status.extensionInfo?.browser || "Chrome/Edge"} v${state.status.extensionInfo?.version || ""})`
+      : "ยังไม่เชื่อมต่อ — โหลดโฟลเดอร์ browser-extension ใน Chrome/Edge แล้ววาง Pairing Token";
+
+    const logs = document.getElementById("auditLogList");
+    logs.textContent = "";
+    (state.status.auditLogs || []).slice(0, 12).forEach((l) => {
+      logs.appendChild(el("div", "", `[${l.action}] ${l.detail}`));
+    });
+  }
+
+  async function refreshStatus() {
+    const [st, ai, convs] = await Promise.all([
+      bridge.invoke("status"),
+      bridge.invoke("ai:getConfig"),
+      bridge.invoke("conversations:list")
+    ]);
+    state.status = st;
+    state.aiConfig = ai;
+    state.conversations = convs.conversations || [];
+    renderBadges();
+    renderWelcome();
+    renderProjectSelector();
+    renderConversations();
+  }
+
+  // Top menu dropdowns
+  const MENUS = {
+    app: [
+      { label: "New Conversation", action: () => startNewConversation() },
+      { label: "Plugins (MCP & Skill)", action: () => setView("plugins") },
+      { label: "Automations", action: () => setView("automations") },
+      { label: "Settings", action: () => openSettings("general") },
+      { sep: true },
+      { label: "Quit AetherDeckAi", action: () => bridge.quit() }
+    ],
+    workspace: [
+      { label: "Add Workspace Folder...", action: async () => { const r = await bridge.pickFolder(); if (r && r.path) { await refreshStatus(); toast(`เพิ่มโฟลเดอร์แล้ว`); } } },
+      { label: "Open Code Editor", action: () => setView("editor") }
+    ],
+    view: [
+      { label: "Chat / Welcome", action: () => setView("chat") },
+      { label: "Plugins — MCP", action: () => { setView("plugins"); plugins.switchTab("mcp"); } },
+      { label: "Plugins — Skill", action: () => { setView("plugins"); plugins.switchTab("skill"); } },
+      { label: "Toggle Sidebar", action: () => toggleSidebar() }
+    ],
+    window: [
+      { label: "Maximize / Restore", action: () => bridge.toggleMaximize() },
+      { label: "Close App", action: () => bridge.quit() }
+    ]
+  };
+
+  function toggleSidebar() {
+    const sb = document.getElementById("sidebar");
+    const collapsed = sb.classList.toggle("collapsed");
+    document.getElementById("expandSidebarBtn").classList.toggle("hidden", !collapsed);
+  }
+
+  function wireEvents() {
+    document.querySelectorAll("[data-menu]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const dd = document.getElementById("menuDropdown");
+        const items = MENUS[btn.dataset.menu] || [];
+        dd.textContent = "";
+        items.forEach((it) => {
+          if (it.sep) return dd.appendChild(document.createElement("hr"));
+          const b = el("button", "", it.label);
+          b.type = "button";
+          b.addEventListener("click", () => { dd.classList.add("hidden"); it.action(); });
+          dd.appendChild(b);
+        });
+        const rect = btn.getBoundingClientRect();
+        dd.style.left = `${Math.min(rect.left, window.innerWidth - 230)}px`;
+        dd.classList.remove("hidden");
+      });
+    });
+
+    document.addEventListener("click", () => {
+      document.getElementById("menuDropdown").classList.add("hidden");
+      document.getElementById("composerQuickMenu").classList.add("hidden");
+    });
+
+    document.getElementById("homeLogoBtn").addEventListener("click", startNewConversation);
+    document.getElementById("newConversationBtn").addEventListener("click", startNewConversation);
+    document.getElementById("toggleSidebarBtn").addEventListener("click", toggleSidebar);
+    document.getElementById("expandSidebarBtn").addEventListener("click", toggleSidebar);
+    document.getElementById("navBackBtn").addEventListener("click", () => {
+      if (state.navIndex > 0) { state.navIndex--; setView(state.navHistory[state.navIndex], false); }
+    });
+    document.getElementById("navForwardBtn").addEventListener("click", () => {
+      if (state.navIndex < state.navHistory.length - 1) { state.navIndex++; setView(state.navHistory[state.navIndex], false); }
+    });
+    document.getElementById("searchToggleBtn").addEventListener("click", () => {
+      const wrap = document.getElementById("sidebarSearchWrap");
+      wrap.classList.toggle("hidden");
+      if (!wrap.classList.contains("hidden")) document.getElementById("sidebarSearchInput").focus();
+    });
+    document.getElementById("sidebarSearchInput").addEventListener("input", (e) => {
+      state.convSearch = e.target.value;
+      renderConversations();
+    });
+    document.getElementById("convFilterBtn").addEventListener("click", () => {
+      state.convSearch = "";
+      document.getElementById("sidebarSearchInput").value = "";
+      state.showAllConvs = !state.showAllConvs;
+      renderConversations();
+    });
+    document.getElementById("toggleMoreConvsBtn").addEventListener("click", () => {
+      state.showAllConvs = !state.showAllConvs;
+      renderConversations();
+    });
+
+    document.getElementById("navAutomationsBtn").addEventListener("click", () => setView("automations"));
+    document.getElementById("navPluginsBtn").addEventListener("click", () => setView("plugins"));
+    document.getElementById("openSettingsBtn").addEventListener("click", () => openSettings("general"));
+    document.getElementById("composerPluginChip").addEventListener("click", () => setView("plugins"));
+    document.getElementById("modelSelectorBtn").addEventListener("click", () => openSettings("ai"));
+    document.getElementById("browserToggleBtn").addEventListener("click", () => openSettings("sync"));
+
+    document.getElementById("composerModeSelect").addEventListener("change", (e) => {
+      setView(e.target.value === "editor" ? "editor" : "chat");
+    });
+    document.getElementById("composerProjectSelect").addEventListener("change", async (e) => {
+      if (e.target.value === "__add__") {
+        const res = await bridge.pickFolder();
+        await refreshStatus();
+        e.target.value = res && res.path ? res.path : "";
+      }
+    });
+    document.getElementById("attachFileBtn").addEventListener("click", () => {
+      const active = state.editorTabs.find((t) => t.path === state.activeTabPath);
+      if (!active) return toast("เปิดไฟล์ใน Code Editor ก่อนแล้วกด Attach อีกครั้ง", true);
+      state.attachedFile = { path: active.path, name: active.name, content: active.content };
+      renderAttachments();
+      toast(`แนบไฟล์ ${active.name} แล้ว`);
+    });
+    document.getElementById("composerPlusBtn").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const q = document.getElementById("composerQuickMenu");
+      q.textContent = "";
+      [
+        ["New Conversation", startNewConversation],
+        ["Open Workspace Folder...", async () => { await bridge.pickFolder(); await refreshStatus(); }],
+        ["Add MCP Server", () => { setView("plugins"); plugins.switchTab("mcp"); }],
+        ["Import Skill (.md)", () => { setView("plugins"); plugins.switchTab("skill"); }]
+      ].forEach(([label, fn]) => {
+        const b = el("button", "", label);
+        b.type = "button";
+        b.addEventListener("click", () => { q.classList.add("hidden"); fn(); });
+        q.appendChild(b);
+      });
+      q.classList.toggle("hidden");
+    });
+
+    const input = document.getElementById("composerInput");
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+    });
+    document.getElementById("sendMessageBtn").addEventListener("click", sendMessage);
+
+    // Editor events
+    document.getElementById("editorOpenFolderBtn").addEventListener("click", async () => {
+      await bridge.pickFolder();
+      await refreshStatus();
+      await loadFileTree();
+    });
+    document.getElementById("editorRefreshBtn").addEventListener("click", () => loadFileTree());
+    document.getElementById("editorNewFileBtn").addEventListener("click", async () => {
+      const root = state.status.workspaceRoots[0];
+      if (!root) return toast("กรุณาเพิ่มโฟลเดอร์ก่อน", true);
+      const name = window.prompt("ชื่อไฟล์ใหม่ (เช่น notes.txt):");
+      if (!name) return;
+      const full = root.replace(/[\\/]+$/, "") + "/" + name.replace(/^[\\/]+/, "");
+      try {
+        await bridge.invoke("files:create", { path: full, content: "" });
+        await loadFileTree();
+        await openEditorFile(full);
+      } catch (err) { toast(err.message, true); }
+    });
+    document.getElementById("editorSaveBtn").addEventListener("click", () => saveActiveEditorFile().catch((e) => toast(e.message, true)));
+    document.getElementById("editorAskAiBtn").addEventListener("click", () => {
+      const active = state.editorTabs.find((t) => t.path === state.activeTabPath);
+      if (active) {
+        state.attachedFile = { path: active.path, name: active.name, content: active.content };
+        renderAttachments();
+      }
+      setView("chat");
+      document.getElementById("composerInput").focus();
+    });
+    const edArea = document.getElementById("editorTextarea");
+    edArea.addEventListener("input", () => {
+      const active = state.editorTabs.find((t) => t.path === state.activeTabPath);
+      if (!active) return;
+      active.content = edArea.value;
+      active.dirty = true;
+      updateGutter(edArea.value);
+      document.getElementById("editorDirtyLabel").textContent = "Unsaved changes";
+    });
+    edArea.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        saveActiveEditorFile().catch((err) => toast(err.message, true));
+      }
+    });
+
+    // Settings Modal
+    document.getElementById("closeSettingsBtn").addEventListener("click", () => document.getElementById("settingsModal").classList.add("hidden"));
+    document.querySelectorAll("[data-settings-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => switchSettingsTab(btn.dataset.settingsTab));
+    });
+    document.getElementById("saveGeneralSettingsBtn").addEventListener("click", async () => {
+      state.status = await bridge.invoke("account:save", {
+        displayName: document.getElementById("settingDisplayName").value.trim(),
+        accountEmail: document.getElementById("settingAccountEmail").value.trim()
+      });
+      renderWelcome();
+      toast("บันทึกโปรไฟล์แล้ว");
+    });
+    document.getElementById("settingAiProvider").addEventListener("change", (e) => {
+      const p = e.target.value;
+      const urlEl = document.getElementById("settingAiBaseUrl");
+      const modelEl = document.getElementById("settingAiModel");
+      if (p === "ollama") { urlEl.value = "http://127.0.0.1:11434"; modelEl.value = "qwen2.5-coder:7b"; }
+      else if (p === "gemini") { urlEl.value = "https://generativelanguage.googleapis.com"; modelEl.value = "gemini-2.5-flash"; }
+      else if (p === "openai") { urlEl.value = "https://api.openai.com"; modelEl.value = "gpt-4o-mini"; }
+      else if (p === "deepseek") { urlEl.value = "https://api.deepseek.com"; modelEl.value = "deepseek-chat"; }
+      else if (p === "openrouter") { urlEl.value = "https://openrouter.ai/api"; modelEl.value = "openai/gpt-4o-mini"; }
+    });
+    document.getElementById("saveAiSettingsBtn").addEventListener("click", async () => {
+      try {
+        await bridge.invoke("ai:saveConfig", {
+          provider: document.getElementById("settingAiProvider").value,
+          baseUrl: document.getElementById("settingAiBaseUrl").value.trim(),
+          model: document.getElementById("settingAiModel").value.trim(),
+          apiKey: document.getElementById("settingAiApiKey").value.trim()
+        });
+        await refreshStatus();
+        fillSettingsFields();
+        toast("บันทึก AI Provider แล้ว");
+      } catch (err) { toast(err.message, true); }
+    });
+    document.getElementById("clearAiKeyBtn").addEventListener("click", async () => {
+      await bridge.invoke("ai:saveConfig", { clearApiKey: true });
+      await refreshStatus();
+      fillSettingsFields();
+      toast("ล้าง API Key แล้ว");
+    });
+    document.getElementById("copyTokenBtn").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(state.status.pairingToken || ""); toast("คัดลอก Pairing Token แล้ว"); }
+      catch { toast("คัดลอกไม่สำเร็จ", true); }
+    });
+    document.getElementById("rotateTokenBtn").addEventListener("click", async () => {
+      const res = await bridge.invoke("token:rotate");
+      state.status.pairingToken = res.pairingToken;
+      fillSettingsFields();
+      toast("สร้าง Pairing Token ใหม่แล้ว");
+    });
+    document.getElementById("settingsAddFolderBtn").addEventListener("click", async () => {
+      await bridge.pickFolder();
+      await refreshStatus();
+      fillSettingsFields();
+    });
+  }
+
+  async function init() {
+    wireEvents();
+    renderAutomations();
+    try {
+      await refreshStatus();
+      await plugins.refresh();
+    } catch (err) {
+      toast(err.message || "เชื่อมต่อ Desktop core ไม่สำเร็จ", true);
+    }
+    setInterval(() => {
+      bridge.invoke("status").then((st) => {
+        state.status = st;
+        renderBadges();
+      }).catch(() => {});
+    }, 6000);
+  }
+
+  init();
+})();

@@ -5,6 +5,7 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { MCP_PRESETS } from "./mcp-catalog.mjs";
 
 export const VERSION = "1.0.0-bata";
 const PORT = Number(process.env.PORT || 4789);
@@ -12,24 +13,19 @@ const HOST = process.env.HOST || "0.0.0.0";
 
 const CONFIG_DIR = path.join(os.homedir(), ".aetherdeck");
 const CONFIG_PATH = path.join(CONFIG_DIR, "config.json");
+const CONV_PATH = path.join(CONFIG_DIR, "conversations.json");
 const LOG_PATH = path.join(CONFIG_DIR, "desktop.log");
 
 export function writeLog(message) {
   const line = `[${new Date().toISOString()}] ${message}`;
-  try {
-    console.log(line);
-  } catch {
-    // ignore when no console is attached
-  }
+  try { console.log(line); } catch { /* ignore when no console */ }
   try {
     fs.mkdirSync(CONFIG_DIR, { recursive: true });
     if (fs.existsSync(LOG_PATH) && fs.statSync(LOG_PATH).size > 256 * 1024) {
       fs.writeFileSync(LOG_PATH, "", "utf8");
     }
     fs.appendFileSync(LOG_PATH, line + "\n", "utf8");
-  } catch {
-    // ignore log write errors
-  }
+  } catch { /* ignore */ }
 }
 
 function ensureConfig() {
@@ -38,20 +34,24 @@ function ensureConfig() {
     try {
       const parsed = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
       if (parsed.pairingToken && Array.isArray(parsed.workspaceRoots)) {
+        if (!Array.isArray(parsed.mcpServers)) parsed.mcpServers = [];
+        if (!Array.isArray(parsed.skills)) parsed.skills = [];
+        if (typeof parsed.displayName !== "string") parsed.displayName = "";
         return parsed;
       }
-    } catch {
-      // regenerate cleanly
-    }
+    } catch { /* regenerate */ }
   }
   const defaultRoots = [path.join(os.homedir(), "Documents"), path.join(os.homedir(), "Desktop")]
     .filter((p) => fs.existsSync(p));
   const fresh = {
     version: VERSION,
     accountEmail: "",
+    displayName: "",
     pairingToken: "ad_" + crypto.randomBytes(18).toString("hex"),
     workspaceRoots: defaultRoots.length > 0 ? defaultRoots : [os.homedir()],
     customApps: {},
+    mcpServers: [],
+    skills: [],
     ai: {
       provider: "ollama",
       baseUrl: "http://127.0.0.1:11434",
@@ -68,18 +68,29 @@ function saveConfig() {
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2), "utf8");
 }
 
+function loadConversations() {
+  try {
+    if (fs.existsSync(CONV_PATH)) {
+      const list = JSON.parse(fs.readFileSync(CONV_PATH, "utf8"));
+      if (Array.isArray(list)) return list;
+    }
+  } catch { /* ignore */ }
+  return [];
+}
+
+let conversations = loadConversations();
+function saveConversations() {
+  fs.mkdirSync(CONFIG_DIR, { recursive: true });
+  fs.writeFileSync(CONV_PATH, JSON.stringify(conversations.slice(0, 60), null, 2), "utf8");
+}
+
 const auditLogs = [];
 function logAction(action, detail, ok = true) {
-  auditLogs.unshift({
-    at: new Date().toISOString(),
-    action,
-    detail: String(detail || "").slice(0, 240),
-    ok
-  });
+  auditLogs.unshift({ at: new Date().toISOString(), action, detail: String(detail || "").slice(0, 240), ok });
   if (auditLogs.length > 80) auditLogs.length = 80;
 }
 
-// Browser Extension short-poll queue (used only when paired with external Chrome/Edge extension)
+// Browser Extension short-poll queue
 let extensionLastSeenAt = 0;
 let extensionInfo = { version: "", browser: "" };
 const pendingBrowserCommands = [];
@@ -94,9 +105,7 @@ function getLanUrls() {
   const nets = os.networkInterfaces();
   for (const name of Object.keys(nets)) {
     for (const iface of nets[name] || []) {
-      if (iface.family === "IPv4" && !iface.internal) {
-        urls.push(`http://${iface.address}:${PORT}`);
-      }
+      if (iface.family === "IPv4" && !iface.internal) urls.push(`http://${iface.address}:${PORT}`);
     }
   }
   return [...new Set(urls)];
@@ -117,9 +126,7 @@ function resolveInsideWorkspace(targetPath) {
     const r = path.resolve(root);
     return resolved === r || resolved.startsWith(r + path.sep);
   });
-  if (!allowed) {
-    throw new Error("Path is outside allowed workspace folders");
-  }
+  if (!allowed) throw new Error("Path is outside allowed workspace folders");
   return resolved;
 }
 
@@ -136,27 +143,19 @@ function searchFilesInRoots(query, requestedRoot, maxResults = 60) {
     const { dir, depth } = queue.shift();
     if (depth > 5) continue;
     let entries;
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
     for (const ent of entries) {
       if (results.length >= maxResults) break;
       if (ent.name.startsWith(".") && ent.name !== ".env.example") continue;
       const full = path.join(dir, ent.name);
       if (ent.isDirectory()) {
-        if (!SKIP_DIRS.has(ent.name) && depth < 5) {
-          queue.push({ dir: full, depth: depth + 1 });
-        }
+        if (!SKIP_DIRS.has(ent.name) && depth < 5) queue.push({ dir: full, depth: depth + 1 });
       } else if (ent.isFile()) {
         if (!q || ent.name.toLowerCase().includes(q) || full.toLowerCase().includes(q)) {
           try {
             const st = fs.statSync(full);
             results.push({ name: ent.name, path: full, sizeBytes: st.size, updatedAt: st.mtime.toISOString() });
-          } catch {
-            // ignore unreadable file
-          }
+          } catch { /* ignore */ }
         }
       }
     }
@@ -167,13 +166,9 @@ function searchFilesInRoots(query, requestedRoot, maxResults = 60) {
 function openUrlNative(url) {
   if (!isSafeHttpUrl(url)) throw new Error("Only http:// and https:// URLs are allowed");
   const plat = process.platform;
-  if (plat === "win32") {
-    spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore", windowsHide: true }).unref();
-  } else if (plat === "darwin") {
-    spawn("open", [url], { detached: true, stdio: "ignore" }).unref();
-  } else {
-    spawn("xdg-open", [url], { detached: true, stdio: "ignore" }).unref();
-  }
+  if (plat === "win32") spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  else if (plat === "darwin") spawn("open", [url], { detached: true, stdio: "ignore" }).unref();
+  else spawn("xdg-open", [url], { detached: true, stdio: "ignore" }).unref();
 }
 
 const APP_COMMANDS = {
@@ -219,16 +214,133 @@ function queueBrowserCommand(payload, timeoutMs = 15_000) {
   });
 }
 
+function sanitizeMcpServer(s) {
+  const key = String(s.apiKey || "");
+  return {
+    id: s.id,
+    name: s.name,
+    presetType: s.presetType || "custom",
+    endpointUrl: s.endpointUrl || "",
+    description: s.description || "",
+    isEnabled: Boolean(s.isEnabled),
+    status: s.status || "disconnected",
+    tools: Array.isArray(s.tools) ? s.tools : [],
+    hasApiKey: key.length > 0,
+    apiKeyPreview: key.length > 6 ? `${key.slice(0, 3)}...${key.slice(-4)}` : (key ? "***" : ""),
+    lastTestedAt: s.lastTestedAt || 0
+  };
+}
+
+async function testMcpServer(server) {
+  if (!isSafeHttpUrl(server.endpointUrl)) {
+    throw new Error("URL ของ MCP ไม่ถูกต้อง (ต้องขึ้นต้นด้วย http:// หรือ https://)");
+  }
+  const headers = {
+    "Content-Type": "application/json",
+    Accept: "application/json, text/event-stream",
+    ...(server.apiKey ? { Authorization: `Bearer ${server.apiKey}` } : {})
+  };
+  const rpcBody = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
+  const resp = await fetch(server.endpointUrl, { method: "POST", headers, body: rpcBody });
+  const text = await resp.text().catch(() => "");
+  if (resp.status === 401 || resp.status === 403) {
+    server.status = "error";
+    server.lastTestedAt = Date.now();
+    saveConfig();
+    return { ok: false, error: `เซิร์ฟเวอร์ต้องการ API Key / Token (HTTP ${resp.status})` };
+  }
+  if (!resp.ok) {
+    server.status = "error";
+    server.lastTestedAt = Date.now();
+    saveConfig();
+    return { ok: false, error: `เชื่อมต่อไม่สำเร็จ (HTTP ${resp.status}): ${text.slice(0, 140)}` };
+  }
+  let parsed = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    const dataLine = text.split(/\r?\n/).find((l) => l.startsWith("data:"));
+    if (dataLine) {
+      try { parsed = JSON.parse(dataLine.slice(5).trim()); } catch { /* ignore */ }
+    }
+  }
+  const tools = Array.isArray(parsed?.result?.tools)
+    ? parsed.result.tools.map((t) => ({ name: t.name, description: String(t.description || "").slice(0, 160) }))
+    : [];
+  server.tools = tools;
+  server.status = "connected";
+  server.lastTestedAt = Date.now();
+  saveConfig();
+  logAction("mcp_test", `${server.name}: connected (${tools.length} tools)`);
+  return { ok: true, server: sanitizeMcpServer(server), toolCount: tools.length };
+}
+
+async function callMcpTool(server, toolName, args) {
+  const headers = {
+    "Content-Type": "application/json",
+    Accept: "application/json, text/event-stream",
+    ...(server.apiKey ? { Authorization: `Bearer ${server.apiKey}` } : {})
+  };
+  const resp = await fetch(server.endpointUrl, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: Date.now(),
+      method: "tools/call",
+      params: { name: toolName, arguments: args || {} }
+    })
+  });
+  const text = await resp.text().catch(() => "");
+  if (!resp.ok) throw new Error(`MCP HTTP ${resp.status}: ${text.slice(0, 180)}`);
+  try { return JSON.parse(text); } catch { return { raw: text.slice(0, 4000) }; }
+}
+
+function parseSkillMarkdown(rawMarkdown, fallbackName = "Imported Skill") {
+  const raw = String(rawMarkdown || "").trim();
+  if (!raw) throw new Error("เนื้อหา Skill ว่างเปล่า");
+  let name = fallbackName;
+  let description = "";
+  let body = raw;
+  const fm = raw.match(/^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$/);
+  if (fm) {
+    const front = fm[1];
+    body = fm[2].trim() || raw;
+    const nm = front.match(/^name:\s*(.+)$/m);
+    const ds = front.match(/^description:\s*(.+)$/m);
+    if (nm) name = nm[1].trim().replace(/^["']|["']$/g, "");
+    if (ds) description = ds[1].trim().replace(/^["']|["']$/g, "");
+  } else {
+    const h1 = raw.match(/^#\s+(.+)$/m);
+    if (h1) name = h1[1].trim().slice(0, 64);
+    const firstPara = raw.split(/\n\s*\n/).find((p) => !p.trim().startsWith("#"));
+    if (firstPara) description = firstPara.trim().slice(0, 140);
+  }
+  return { name, description: description || "Custom Markdown Skill", systemInstructions: body.slice(0, 24_000) };
+}
+
+function toRawGithubUrl(url) {
+  const u = String(url || "").trim();
+  const blob = u.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/(.+)$/i);
+  if (blob) return `https://raw.githubusercontent.com/${blob[1]}/${blob[2]}/${blob[3]}`;
+  return u;
+}
+
 function getStatusSnapshot(includeToken = false) {
+  const activeMcp = config.mcpServers.filter((m) => m.isEnabled).length;
+  const activeSkills = config.skills.filter((s) => s.isEnabled).length;
   return {
     ok: true,
     version: VERSION,
     accountEmail: config.accountEmail,
+    displayName: config.displayName || "",
     workspaceRoots: config.workspaceRoots,
     lanUrls: getLanUrls(),
     extensionConnected: isExtensionConnected(),
     extensionInfo,
     allowedApps: Object.keys(APP_COMMANDS),
+    activeMcpCount: activeMcp,
+    activeSkillCount: activeSkills,
     auditLogs,
     ...(includeToken ? { pairingToken: config.pairingToken } : {})
   };
@@ -236,15 +348,30 @@ function getStatusSnapshot(includeToken = false) {
 
 export function addWorkspaceRoot(folderPath) {
   const resolved = path.resolve(String(folderPath || "").trim());
-  if (!resolved || !fs.existsSync(resolved)) {
-    throw new Error("Folder does not exist");
-  }
+  if (!resolved || !fs.existsSync(resolved)) throw new Error("Folder does not exist");
   if (!config.workspaceRoots.includes(resolved)) {
     config.workspaceRoots.unshift(resolved);
     saveConfig();
   }
   logAction("workspace_add", resolved);
   return { ok: true, path: resolved, workspaceRoots: config.workspaceRoots };
+}
+
+export function importSkillFromFile(filePath) {
+  const content = fs.readFileSync(filePath, "utf8");
+  const parsed = parseSkillMarkdown(content, path.basename(filePath, path.extname(filePath)));
+  const skill = {
+    id: "skill_" + crypto.randomBytes(6).toString("hex"),
+    ...parsed,
+    category: "Imported",
+    isEnabled: true,
+    source: path.basename(filePath),
+    createdAt: Date.now()
+  };
+  config.skills.unshift(skill);
+  saveConfig();
+  logAction("skill_import", `Imported ${skill.name}`);
+  return { ok: true, skill };
 }
 
 async function runAiChat(body) {
@@ -254,20 +381,35 @@ async function runAiChat(body) {
   const model = String(ai.model || "").trim();
   const apiKey = String(ai.apiKey || "").trim();
 
-  if (!model) throw new Error("กรุณาตั้งค่าชื่อโมเดลในเมนู AI Settings ก่อนใช้งาน");
+  if (!model) throw new Error("กรุณาตั้งค่าชื่อโมเดลในเมนู Settings → AI Provider ก่อนใช้งาน");
   if (provider !== "ollama" && !apiKey) {
-    throw new Error(`กรุณาใส่ API Key สำหรับ ${provider} ในเมนู AI Settings (หรือสลับเป็น Ollama ในเครื่อง)`);
+    throw new Error(`กรุณาใส่ API Key สำหรับ ${provider} ในเมนู Settings → AI Provider (หรือสลับเป็น Ollama ในเครื่อง)`);
   }
+
+  const enabledSkills = config.skills.filter((s) => s.isEnabled);
+  const skillsPrompt = enabledSkills.length > 0
+    ? "\n\n# Active Skills\n" + enabledSkills.map((s) => `## ${s.name}\n${String(s.systemInstructions || "").slice(0, 2500)}`).join("\n\n")
+    : "";
+
+  const enabledMcp = config.mcpServers.filter((m) => m.isEnabled);
+  const mcpPrompt = enabledMcp.length > 0
+    ? "\n\n# Enabled MCP Servers\n" + enabledMcp.map((m) => {
+        const toolList = (m.tools || []).map((t) => t.name).slice(0, 12).join(", ") || "tools/list not discovered yet";
+        return `- id="${m.id}" name="${m.name}" tools=[${toolList}]`;
+      }).join("\n") +
+      '\n- Call MCP tool: {"tool":"mcp_call","serverId":"ID","name":"TOOL_NAME","arguments":{}}'
+    : "";
 
   const activeFile = body.activeFile && body.activeFile.path
     ? `\nActive open file: ${body.activeFile.path}\n\`\`\`\n${String(body.activeFile.content || "").slice(0, 14_000)}\n\`\`\``
     : "";
+
   const systemPrompt = [
     "You are AetherDeckAi Desktop Agent — a fast, accurate coding & PC automation assistant running inside the native AetherDeckAi Desktop app.",
     `Approved workspace folders: ${config.workspaceRoots.join(", ")}`,
     `Allowed apps to open: ${Object.keys(APP_COMMANDS).join(", ")}`,
     `Browser extension connected: ${isExtensionConnected() ? "YES" : "NO"}`,
-    "When you need to perform a real PC or workspace action, output ONLY one JSON block inside <tool_call>...</tool_call> tags:",
+    "When you need to perform a real PC, workspace, browser, or MCP action, output ONLY one JSON block inside <tool_call>...</tool_call> tags:",
     '- Search files: {"tool":"search_files","query":"index"}',
     '- Read file: {"tool":"read_file","path":"FULL_PATH"}',
     '- Write/create file: {"tool":"write_file","path":"FULL_PATH","content":"..."}',
@@ -275,6 +417,8 @@ async function runAiChat(body) {
     '- Open website: {"tool":"open_url","url":"https://..."}',
     '- Browser control (requires extension): {"tool":"browser_command","action":"read_page|list_tabs|open_tab|click|type|scroll","url":"","selector":"","text":"","direction":"down"}',
     "After receiving a tool result, continue reasoning or give a clear concise Thai final answer.",
+    mcpPrompt,
+    skillsPrompt,
     activeFile
   ].join("\n");
 
@@ -353,27 +497,30 @@ async function runAiChat(body) {
       fs.writeFileSync(target, String(call.content ?? ""), "utf8");
       return { ok: true, path: target, bytesWritten: Buffer.byteLength(String(call.content ?? ""), "utf8") };
     }
-    if (tool === "open_app") {
-      return { ok: true, app: openAppNative(call.app) };
-    }
+    if (tool === "open_app") return { ok: true, app: openAppNative(call.app) };
     if (tool === "open_url") {
       const url = String(call.url || "").trim();
       if (!isSafeHttpUrl(url)) throw new Error("Invalid URL");
-      if (isExtensionConnected()) {
-        return { ok: true, via: "extension", result: await queueBrowserCommand({ action: "open_tab", url }) };
-      }
+      if (isExtensionConnected()) return { ok: true, via: "extension", result: await queueBrowserCommand({ action: "open_tab", url }) };
       openUrlNative(url);
       return { ok: true, via: "native", url };
     }
     if (tool === "browser_command") {
-      const resExt = await queueBrowserCommand({
-        action: String(call.action || "read_page"),
-        url: call.url || "",
-        selector: call.selector || "",
-        text: call.text || "",
-        direction: call.direction || "down"
-      });
-      return { ok: true, result: resExt };
+      return {
+        ok: true,
+        result: await queueBrowserCommand({
+          action: String(call.action || "read_page"),
+          url: call.url || "",
+          selector: call.selector || "",
+          text: call.text || "",
+          direction: call.direction || "down"
+        })
+      };
+    }
+    if (tool === "mcp_call") {
+      const srv = config.mcpServers.find((m) => m.id === call.serverId && m.isEnabled);
+      if (!srv) throw new Error(`MCP server "${call.serverId}" not found or disabled`);
+      return { ok: true, result: await callMcpTool(srv, call.name, call.arguments || {}) };
     }
     throw new Error(`Unknown tool: ${tool}`);
   }
@@ -386,11 +533,7 @@ async function runAiChat(body) {
     const match = reply.match(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/i);
     if (!match) break;
     let parsed;
-    try {
-      parsed = JSON.parse(match[1]);
-    } catch {
-      break;
-    }
+    try { parsed = JSON.parse(match[1]); } catch { break; }
     let toolRes;
     try {
       toolRes = await executeAgentTool(parsed);
@@ -407,26 +550,20 @@ async function runAiChat(body) {
   return { ok: true, reply: cleanReply || reply, toolSteps, provider, model };
 }
 
-/**
- * Direct in-process handler for Electron IPC (no HTTP WebApp, no CORS, no token leak to renderer).
- */
 export async function handleLocalCall(action, payload = {}) {
   switch (action) {
     case "status":
       return getStatusSnapshot(true);
     case "account:save": {
-      if (typeof payload.accountEmail === "string") {
-        config.accountEmail = payload.accountEmail.trim().toLowerCase();
-      }
+      if (typeof payload.accountEmail === "string") config.accountEmail = payload.accountEmail.trim().toLowerCase();
+      if (typeof payload.displayName === "string") config.displayName = payload.displayName.trim().slice(0, 40);
       if (Array.isArray(payload.workspaceRoots)) {
-        const cleaned = payload.workspaceRoots
-          .map((p) => path.resolve(String(p || "").trim()))
-          .filter((p) => p && fs.existsSync(p));
+        const cleaned = payload.workspaceRoots.map((p) => path.resolve(String(p || "").trim())).filter((p) => p && fs.existsSync(p));
         if (cleaned.length > 0) config.workspaceRoots = [...new Set(cleaned)];
       }
       saveConfig();
-      logAction("settings", `Updated account=${config.accountEmail || "(any)"}, roots=${config.workspaceRoots.length}`);
-      return { ok: true, accountEmail: config.accountEmail, workspaceRoots: config.workspaceRoots };
+      logAction("settings", `Updated profile/workspace`);
+      return getStatusSnapshot(true);
     }
     case "token:rotate": {
       config.pairingToken = "ad_" + crypto.randomBytes(18).toString("hex");
@@ -434,12 +571,141 @@ export async function handleLocalCall(action, payload = {}) {
       logAction("token_rotate", "Generated new pairing token");
       return { ok: true, pairingToken: config.pairingToken };
     }
+    case "conversations:list":
+      return { ok: true, conversations };
+    case "conversations:save": {
+      const conv = payload.conversation;
+      if (!conv || !conv.id) throw new Error("Invalid conversation");
+      const entry = {
+        id: String(conv.id),
+        title: String(conv.title || "New Conversation").slice(0, 80),
+        messages: Array.isArray(conv.messages) ? conv.messages.slice(-100) : [],
+        updatedAt: Date.now()
+      };
+      const idx = conversations.findIndex((c) => c.id === entry.id);
+      if (idx >= 0) conversations.splice(idx, 1);
+      conversations.unshift(entry);
+      saveConversations();
+      return { ok: true, conversations };
+    }
+    case "conversations:delete": {
+      conversations = conversations.filter((c) => c.id !== payload.id);
+      saveConversations();
+      return { ok: true, conversations };
+    }
+    case "mcp:list":
+      return { ok: true, servers: config.mcpServers.map(sanitizeMcpServer), presets: MCP_PRESETS };
+    case "mcp:save": {
+      const name = String(payload.name || "").trim();
+      const endpointUrl = String(payload.endpointUrl || "").trim();
+      if (!name || !endpointUrl) throw new Error("กรุณากรอกชื่อ MCP และ Endpoint URL");
+      if (!isSafeHttpUrl(endpointUrl)) throw new Error("Endpoint URL ต้องขึ้นต้นด้วย http:// หรือ https://");
+      const existing = payload.id ? config.mcpServers.find((m) => m.id === payload.id) : null;
+      if (existing) {
+        existing.name = name;
+        existing.endpointUrl = endpointUrl;
+        existing.description = String(payload.description || existing.description || "");
+        existing.presetType = String(payload.presetType || existing.presetType || "custom");
+        if (typeof payload.apiKey === "string" && payload.apiKey.trim()) existing.apiKey = payload.apiKey.trim();
+        if (payload.clearApiKey) existing.apiKey = "";
+        saveConfig();
+        return { ok: true, servers: config.mcpServers.map(sanitizeMcpServer) };
+      }
+      const created = {
+        id: "mcp_" + crypto.randomBytes(6).toString("hex"),
+        name,
+        presetType: String(payload.presetType || "custom"),
+        endpointUrl,
+        description: String(payload.description || ""),
+        apiKey: String(payload.apiKey || "").trim(),
+        isEnabled: payload.isEnabled !== false,
+        status: "disconnected",
+        tools: [],
+        lastTestedAt: 0
+      };
+      config.mcpServers.unshift(created);
+      saveConfig();
+      logAction("mcp_add", `${created.name} (${created.presetType})`);
+      return { ok: true, server: sanitizeMcpServer(created), servers: config.mcpServers.map(sanitizeMcpServer) };
+    }
+    case "mcp:toggle": {
+      const srv = config.mcpServers.find((m) => m.id === payload.id);
+      if (!srv) throw new Error("MCP server not found");
+      srv.isEnabled = Boolean(payload.isEnabled);
+      saveConfig();
+      return { ok: true, servers: config.mcpServers.map(sanitizeMcpServer) };
+    }
+    case "mcp:delete": {
+      config.mcpServers = config.mcpServers.filter((m) => m.id !== payload.id);
+      saveConfig();
+      return { ok: true, servers: config.mcpServers.map(sanitizeMcpServer) };
+    }
+    case "mcp:test": {
+      const srv = config.mcpServers.find((m) => m.id === payload.id);
+      if (!srv) throw new Error("MCP server not found");
+      return testMcpServer(srv);
+    }
+    case "skills:list":
+      return { ok: true, skills: config.skills };
+    case "skills:save": {
+      const raw = payload.markdown || payload.systemInstructions || "";
+      const parsed = payload.markdown
+        ? parseSkillMarkdown(raw, payload.name || "Custom Skill")
+        : {
+            name: String(payload.name || "Custom Skill").trim(),
+            description: String(payload.description || "Custom Skill").trim(),
+            systemInstructions: String(raw).trim()
+          };
+      if (!parsed.name || !parsed.systemInstructions) throw new Error("กรุณากรอกชื่อและคำสั่ง Skill");
+      const skill = {
+        id: "skill_" + crypto.randomBytes(6).toString("hex"),
+        ...parsed,
+        category: String(payload.category || "Custom"),
+        isEnabled: payload.isEnabled !== false,
+        source: String(payload.source || "manual"),
+        createdAt: Date.now()
+      };
+      config.skills.unshift(skill);
+      saveConfig();
+      logAction("skill_add", skill.name);
+      return { ok: true, skill, skills: config.skills };
+    }
+    case "skills:importUrl": {
+      const rawUrl = toRawGithubUrl(payload.url || "");
+      if (!isSafeHttpUrl(rawUrl)) throw new Error("URL ต้องขึ้นต้นด้วย https:// หรือ http://");
+      const resp = await fetch(rawUrl);
+      if (!resp.ok) throw new Error(`ดาวน์โหลด Skill ไม่สำเร็จ (HTTP ${resp.status})`);
+      const md = await resp.text();
+      const parsed = parseSkillMarkdown(md, path.basename(new URL(rawUrl).pathname, ".md") || "GitHub Skill");
+      const skill = {
+        id: "skill_" + crypto.randomBytes(6).toString("hex"),
+        ...parsed,
+        category: "GitHub",
+        isEnabled: true,
+        source: rawUrl,
+        createdAt: Date.now()
+      };
+      config.skills.unshift(skill);
+      saveConfig();
+      logAction("skill_import_url", skill.name);
+      return { ok: true, skill, skills: config.skills };
+    }
+    case "skills:toggle": {
+      const sk = config.skills.find((s) => s.id === payload.id);
+      if (!sk) throw new Error("Skill not found");
+      sk.isEnabled = Boolean(payload.isEnabled);
+      saveConfig();
+      return { ok: true, skills: config.skills };
+    }
+    case "skills:delete": {
+      config.skills = config.skills.filter((s) => s.id !== payload.id);
+      saveConfig();
+      return { ok: true, skills: config.skills };
+    }
     case "files:tree": {
       const requested = String(payload.path || "");
       if (!requested) {
-        const roots = config.workspaceRoots
-          .map((r) => path.resolve(r))
-          .filter((r) => fs.existsSync(r))
+        const roots = config.workspaceRoots.map((r) => path.resolve(r)).filter((r) => fs.existsSync(r))
           .map((r) => ({ name: path.basename(r) || r, path: r, isDir: true, isRoot: true }));
         return { ok: true, path: "", entries: roots };
       }
@@ -451,9 +717,7 @@ export async function handleLocalCall(action, payload = {}) {
         .map((e) => {
           const full = path.join(dir, e.name);
           let sizeBytes = 0;
-          if (e.isFile()) {
-            try { sizeBytes = fs.statSync(full).size; } catch { /* ignore */ }
-          }
+          if (e.isFile()) { try { sizeBytes = fs.statSync(full).size; } catch { /* ignore */ } }
           return { name: e.name, path: full, isDir: e.isDirectory(), sizeBytes };
         })
         .sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1));
@@ -561,11 +825,7 @@ function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
     const chunks = [];
     req.on("data", (chunk) => {
       size += chunk.length;
-      if (size > maxBytes) {
-        reject(new Error("Payload too large"));
-        req.destroy();
-        return;
-      }
+      if (size > maxBytes) { reject(new Error("Payload too large")); req.destroy(); return; }
       chunks.push(chunk);
     });
     req.on("end", () => {
@@ -578,29 +838,23 @@ function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
 }
 
 function sendJson(res, status, data) {
-  const body = JSON.stringify(data);
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "Content-Type, Authorization, X-AetherDeck-Account, X-Extension-Version",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS"
   });
-  res.end(body);
+  res.end(JSON.stringify(data));
 }
 
 function isAuthorized(req) {
   const auth = String(req.headers.authorization || "");
   const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  const isLocal =
-    req.socket.remoteAddress === "127.0.0.1" ||
-    req.socket.remoteAddress === "::1" ||
-    req.socket.remoteAddress === "::ffff:127.0.0.1";
+  const isLocal = req.socket.remoteAddress === "127.0.0.1" || req.socket.remoteAddress === "::1" || req.socket.remoteAddress === "::ffff:127.0.0.1";
   if (!bearer) return { ok: false, reason: "Missing Authorization Bearer token" };
   const a = Buffer.from(bearer);
   const b = Buffer.from(config.pairingToken);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    return { ok: false, reason: "Invalid pairing token" };
-  }
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return { ok: false, reason: "Invalid pairing token" };
   const accountHdr = String(req.headers["x-aetherdeck-account"] || "").trim().toLowerCase();
   if (!isLocal && config.accountEmail && accountHdr && accountHdr !== config.accountEmail.toLowerCase()) {
     return { ok: false, reason: "Account email does not match paired PC account" };
@@ -608,77 +862,38 @@ function isAuthorized(req) {
   return { ok: true, isLocal };
 }
 
-/**
- * Headless JSON-only API bridge for Mobile Companion (2.3.0-bata) and Browser Extension (1.0.0-bata).
- * Serves ZERO HTML/CSS/JS WebApp UI.
- */
 export function startApiBridge() {
   const server = http.createServer(async (req, res) => {
-    if (req.method === "OPTIONS") {
-      sendJson(res, 204, {});
-      return;
-    }
+    if (req.method === "OPTIONS") { sendJson(res, 204, {}); return; }
     const urlObj = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
     const pathname = urlObj.pathname;
-
     try {
       if (pathname === "/" || pathname === "/api/health") {
         sendJson(res, 200, {
-          ok: true,
-          app: "AetherDeckAi Desktop API Bridge",
-          mode: "api-only",
-          version: VERSION,
-          accountEmail: config.accountEmail || "",
-          extensionConnected: isExtensionConnected(),
-          platform: process.platform,
+          ok: true, app: "AetherDeckAi Desktop API Bridge", mode: "api-only",
+          version: VERSION, accountEmail: config.accountEmail || "",
+          extensionConnected: isExtensionConnected(), platform: process.platform,
           allowedApps: Object.keys(APP_COMMANDS)
         });
         return;
       }
-
       const auth = isAuthorized(req);
-      if (!auth.ok) {
-        sendJson(res, 401, { ok: false, error: auth.reason });
-        return;
-      }
-
-      if (pathname === "/api/status" && req.method === "GET") {
-        sendJson(res, 200, getStatusSnapshot(false));
-        return;
-      }
+      if (!auth.ok) { sendJson(res, 401, { ok: false, error: auth.reason }); return; }
+      if (pathname === "/api/status" && req.method === "GET") { sendJson(res, 200, getStatusSnapshot(false)); return; }
       if (pathname === "/api/files/search" && req.method === "GET") {
-        sendJson(res, 200, await handleLocalCall("files:search", { q: urlObj.searchParams.get("q") || "", root: urlObj.searchParams.get("root") || "" }));
-        return;
+        sendJson(res, 200, await handleLocalCall("files:search", { q: urlObj.searchParams.get("q") || "", root: urlObj.searchParams.get("root") || "" })); return;
       }
       if (pathname === "/api/files/read" && req.method === "GET") {
-        sendJson(res, 200, await handleLocalCall("files:read", { path: urlObj.searchParams.get("path") || "" }));
-        return;
+        sendJson(res, 200, await handleLocalCall("files:read", { path: urlObj.searchParams.get("path") || "" })); return;
       }
-      if (pathname === "/api/files/write" && req.method === "POST") {
-        sendJson(res, 200, await handleLocalCall("files:write", await readJsonBody(req)));
-        return;
-      }
-      if (pathname === "/api/open-url" && req.method === "POST") {
-        sendJson(res, 200, await handleLocalCall("open:url", await readJsonBody(req)));
-        return;
-      }
-      if (pathname === "/api/open-app" && req.method === "POST") {
-        sendJson(res, 200, await handleLocalCall("open:app", await readJsonBody(req)));
-        return;
-      }
-      if (pathname === "/api/browser/command" && req.method === "POST") {
-        sendJson(res, 200, await handleLocalCall("browser:command", await readJsonBody(req)));
-        return;
-      }
+      if (pathname === "/api/files/write" && req.method === "POST") { sendJson(res, 200, await handleLocalCall("files:write", await readJsonBody(req))); return; }
+      if (pathname === "/api/open-url" && req.method === "POST") { sendJson(res, 200, await handleLocalCall("open:url", await readJsonBody(req))); return; }
+      if (pathname === "/api/open-app" && req.method === "POST") { sendJson(res, 200, await handleLocalCall("open:app", await readJsonBody(req))); return; }
+      if (pathname === "/api/browser/command" && req.method === "POST") { sendJson(res, 200, await handleLocalCall("browser:command", await readJsonBody(req))); return; }
       if (pathname === "/api/extension/poll" && req.method === "GET") {
         extensionLastSeenAt = Date.now();
-        extensionInfo = {
-          version: String(req.headers["x-extension-version"] || VERSION),
-          browser: String(urlObj.searchParams.get("browser") || "Chrome/Edge")
-        };
-        const cmd = pendingBrowserCommands.shift() || null;
-        sendJson(res, 200, { ok: true, command: cmd });
-        return;
+        extensionInfo = { version: String(req.headers["x-extension-version"] || VERSION), browser: String(urlObj.searchParams.get("browser") || "Chrome/Edge") };
+        sendJson(res, 200, { ok: true, command: pendingBrowserCommands.shift() || null }); return;
       }
       if (pathname === "/api/extension/result" && req.method === "POST") {
         extensionLastSeenAt = Date.now();
@@ -690,29 +905,19 @@ export function startApiBridge() {
           if (body.ok) pending.resolve(body.result);
           else pending.reject(new Error(body.error || "Extension command failed"));
         }
-        sendJson(res, 200, { ok: true });
-        return;
+        sendJson(res, 200, { ok: true }); return;
       }
-
       sendJson(res, 404, { ok: false, error: "Not found" });
     } catch (err) {
       logAction("error", `${pathname}: ${err.message}`, false);
       sendJson(res, 400, { ok: false, error: err.message || "Request failed" });
     }
   });
-
   server.on("error", (err) => {
-    if (err && err.code === "EADDRINUSE") {
-      writeLog(`API bridge port ${PORT} already in use; continuing without duplicate listener.`);
-      return;
-    }
+    if (err && err.code === "EADDRINUSE") { writeLog(`API bridge port ${PORT} already in use.`); return; }
     writeLog(`API bridge error: ${err?.message || err}`);
   });
-
-  server.listen(PORT, HOST, () => {
-    writeLog(`AetherDeckAi API bridge (api-only, no WebApp) listening on ${HOST}:${PORT}`);
-  });
-
+  server.listen(PORT, HOST, () => writeLog(`AetherDeckAi API bridge (api-only) listening on ${HOST}:${PORT}`));
   return server;
 }
 
