@@ -324,6 +324,21 @@
             <input id="settingAccountEmail" type="email" placeholder="you@example.com" />
           </label>
           <div class="future-feature-card mt-16">
+            <div class="card-head">
+              <h4>App Updates (ดึงจากเว็บไซต์ / GitHub)</h4>
+              <span class="badge violet" id="desktopVersionBadge">v1.0.1-bata</span>
+            </div>
+            <label class="field">
+              <span>Update URL (updates.json) หรือ GitHub owner/repo</span>
+              <input id="settingUpdateUrl" type="text" placeholder="https://.../updates.json หรือ NonKungCh/AetherDeckAi" />
+            </label>
+            <div class="btn-row mt-12">
+              <button class="btn-secondary sm" id="checkDesktopUpdateBtn" type="button">ตรวจสอบอัปเดต</button>
+              <button class="btn-primary sm hidden" id="openDesktopDownloadBtn" type="button">ดาวน์โหลดเวอร์ชันใหม่</button>
+            </div>
+            <p class="muted small mt-12" id="desktopUpdateStatusText">ยังไม่ได้ตรวจสอบอัปเดต</p>
+          </div>
+          <div class="future-feature-card mt-16">
             <div class="future-badge">ฟีเจอร์ในอนาคต</div>
             <h4>Background Wallpaper</h4>
             <p class="muted small">ระบบเปลี่ยนภาพพื้นหลังแบบกำหนดเอง (Customize Backdrop / Opacity / Blur) จะเพิ่มในอัปเดตถัดไป ตอนนี้ใช้พื้นหลัง Frosted Dark มาตรฐานเพื่อให้โปรแกรมเบาและลื่นที่สุด</p>

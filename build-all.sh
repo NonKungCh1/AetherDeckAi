@@ -20,8 +20,8 @@ cp -f "release/${APK_NAME}" "docs/downloads/${APK_NAME}"
 APK_SHA="$(sha256sum "release/${APK_NAME}" | awk '{print $1}')"
 
 echo "=== [2/2] Packaging Desktop Source & Electron EXE ==="
-rm -f docs/downloads/AetherDeckAi-Desktop-1.0.0-bata.zip
-zip -r docs/downloads/AetherDeckAi-Desktop-1.0.0-bata.zip desktop -x "*/node_modules/*" "*/.cache/*"
+rm -f docs/downloads/AetherDeckAi-Desktop-1.0.1-bata.zip
+zip -r docs/downloads/AetherDeckAi-Desktop-1.0.1-bata.zip desktop -x "*/node_modules/*" "*/.cache/*"
 
 if [[ -d "desktop/node_modules/electron-builder" ]]; then
   if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* || "$(uname -s)" == CYGWIN* ]] || command -v wine >/dev/null 2>&1; then
@@ -37,7 +37,7 @@ echo ""
 echo "=== BUILD SUMMARY ==="
 echo "APK     : release/${APK_NAME}"
 echo "APK SHA : ${APK_SHA}"
-echo "SRC ZIP : docs/downloads/AetherDeckAi-Desktop-1.0.0-bata.zip"
+echo "SRC ZIP : docs/downloads/AetherDeckAi-Desktop-1.0.1-bata.zip"
 if ls release/AetherDeckAi-Desktop-*.exe >/dev/null 2>&1; then
   EXE_PATH="$(ls -t release/AetherDeckAi-Desktop-*.exe | head -n 1)"
   EXE_SHA="$(sha256sum "$EXE_PATH" | awk '{print $1}')"

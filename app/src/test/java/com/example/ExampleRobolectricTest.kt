@@ -122,7 +122,7 @@ class ExampleRobolectricTest {
         assertTrue(manager.compareVersions("2.3.0-bata", "2.3.1-bata") > 0)
         assertTrue(manager.compareVersions("2.3.0-bata", "2.4.0-bata") > 0)
         assertTrue(manager.compareVersions("2.3.0-bata", "2.2.0-bata") < 0)
-        assertEquals("2.3.0-bata", BuildConfig.VERSION_NAME)
+        assertEquals("2.3.1-bata", BuildConfig.VERSION_NAME)
     }
 
     @Test

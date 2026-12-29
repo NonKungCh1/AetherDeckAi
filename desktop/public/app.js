@@ -444,6 +444,8 @@
   function fillSettingsFields() {
     document.getElementById("settingDisplayName").value = state.status.displayName || "";
     document.getElementById("settingAccountEmail").value = state.status.accountEmail || "";
+    document.getElementById("settingUpdateUrl").value = state.status.updateSourceUrl || "";
+    document.getElementById("desktopVersionBadge").textContent = `v${state.status.version || "1.0.1-bata"}`;
     document.getElementById("settingAiProvider").value = state.aiConfig.provider || "ollama";
     document.getElementById("settingAiModel").value = state.aiConfig.model || "";
     document.getElementById("settingAiBaseUrl").value = state.aiConfig.baseUrl || "";
@@ -688,10 +690,45 @@
     document.getElementById("saveGeneralSettingsBtn").addEventListener("click", async () => {
       state.status = await bridge.invoke("account:save", {
         displayName: document.getElementById("settingDisplayName").value.trim(),
-        accountEmail: document.getElementById("settingAccountEmail").value.trim()
+        accountEmail: document.getElementById("settingAccountEmail").value.trim(),
+        updateSourceUrl: document.getElementById("settingUpdateUrl").value.trim()
       });
       renderWelcome();
-      toast("บันทึกโปรไฟล์แล้ว");
+      toast("บันทึกโปรไฟล์และแหล่งอัปเดตแล้ว");
+    });
+    let pendingDesktopDownloadUrl = "";
+    document.getElementById("checkDesktopUpdateBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("checkDesktopUpdateBtn");
+      const statusEl = document.getElementById("desktopUpdateStatusText");
+      const dlBtn = document.getElementById("openDesktopDownloadBtn");
+      const urlVal = document.getElementById("settingUpdateUrl").value.trim();
+      btn.disabled = true;
+      dlBtn.classList.add("hidden");
+      statusEl.textContent = "กำลังตรวจสอบเวอร์ชันใหม่...";
+      try {
+        state.status = await bridge.invoke("account:save", { updateSourceUrl: urlVal });
+        const res = await bridge.invoke("updates:check", { sourceUrl: urlVal });
+        if (res.status === "available") {
+          pendingDesktopDownloadUrl = res.downloadUrl || res.pageUrl || "";
+          statusEl.textContent = `พบเวอร์ชันใหม่ v${res.latestVersion} (ปัจจุบัน v${res.currentVersion}) ${res.notes ? "— " + res.notes : ""}`;
+          if (pendingDesktopDownloadUrl) dlBtn.classList.remove("hidden");
+        } else {
+          pendingDesktopDownloadUrl = "";
+          statusEl.textContent = `คุณใช้เวอร์ชันล่าสุดแล้ว (v${res.currentVersion})`;
+        }
+      } catch (err) {
+        statusEl.textContent = err.message || "ตรวจสอบอัปเดตไม่สำเร็จ";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    document.getElementById("openDesktopDownloadBtn").addEventListener("click", async () => {
+      if (!pendingDesktopDownloadUrl) return;
+      try {
+        await bridge.invoke("open:url", { url: pendingDesktopDownloadUrl, preferExtension: false });
+      } catch (err) {
+        toast(err.message, true);
+      }
     });
     document.getElementById("settingAiProvider").addEventListener("change", (e) => {
       const p = e.target.value;

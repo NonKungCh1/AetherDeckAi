@@ -45,20 +45,28 @@ class AppUpdateManager(private val context: Context) {
         .followSslRedirects(true)
         .build()
 
+    private val extraDownloadHosts = java.util.concurrent.CopyOnWriteArraySet<String>()
+
     private val downloadClient = client.newBuilder()
         .addNetworkInterceptor { chain ->
             val reqUrl = chain.request().url.toString()
-            if (!isAllowedHttpsUrl(reqUrl, ALLOWED_DOWNLOAD_HOSTS)) {
+            if (!isAllowedHttpsUrl(reqUrl, ALLOWED_DOWNLOAD_HOSTS + extraDownloadHosts)) {
                 throw SecurityException("Blocked redirect to untrusted host")
             }
             chain.proceed(chain.request())
         }
         .build()
 
-    suspend fun checkForUpdates(repoInput: String, currentVersion: String): UpdateCheckResult =
+    suspend fun checkForUpdates(sourceInput: String, currentVersion: String): UpdateCheckResult =
         withContext(Dispatchers.IO) {
-            val slug = normalizeRepoSlug(repoInput)
-                ?: return@withContext UpdateCheckResult.Error("Invalid GitHub repo (use owner/repo)")
+            val trimmed = sourceInput.trim()
+            val manifestUrl = normalizeWebsiteManifestUrl(trimmed)
+            if (manifestUrl != null) {
+                return@withContext checkWebsiteManifest(manifestUrl, currentVersion)
+            }
+
+            val slug = normalizeRepoSlug(trimmed)
+                ?: return@withContext UpdateCheckResult.Error("Invalid update source (use https:// website URL or GitHub owner/repo)")
 
             val apiUrl = "https://api.github.com/repos/${slug.first}/${slug.second}/releases?per_page=10"
             runCatching {
@@ -110,6 +118,72 @@ class AppUpdateManager(private val context: Context) {
             }
         }
 
+    private fun checkWebsiteManifest(manifestUrl: String, currentVersion: String): UpdateCheckResult {
+        return runCatching {
+            val req = Request.Builder()
+                .url(manifestUrl)
+                .header("Accept", "application/json")
+                .header("Cache-Control", "no-cache")
+                .header("User-Agent", "AetherDeckAi-Updater/$currentVersion")
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return when (resp.code) {
+                        404 -> UpdateCheckResult.Error("Update manifest not found at updates.json (404)")
+                        else -> UpdateCheckResult.Error("Website update check failed (HTTP ${resp.code})")
+                    }
+                }
+                val body = resp.body?.string().orEmpty()
+                if (body.length > MAX_JSON_BYTES) {
+                    return UpdateCheckResult.Error("Update manifest response too large")
+                }
+
+                val root = JSONObject(body)
+                val androidObj = root.optJSONObject("android")
+                    ?: return UpdateCheckResult.Error("Manifest is missing 'android' section")
+                val latestVersion = androidObj.optString("version").removePrefix("v").removePrefix("V").trim()
+                if (latestVersion.isBlank()) {
+                    return UpdateCheckResult.Error("Manifest is missing 'android.version'")
+                }
+                if (compareVersions(currentVersion, latestVersion) <= 0) {
+                    return UpdateCheckResult.UpToDate
+                }
+
+                val manifestHost = Uri.parse(manifestUrl).host?.lowercase().orEmpty()
+                val allowedHosts = if (manifestHost.isNotBlank()) {
+                    ALLOWED_DOWNLOAD_HOSTS + manifestHost
+                } else {
+                    ALLOWED_DOWNLOAD_HOSTS
+                }
+
+                val resolvedApkUrl = resolveRelativeHttpsUrl(manifestUrl, androidObj.optString("downloadUrl"))
+                    ?.takeIf { isAllowedHttpsUrl(it, allowedHosts) }
+                val resolvedPageUrl = resolveRelativeHttpsUrl(manifestUrl, androidObj.optString("pageUrl"))
+                    ?.takeIf { isAllowedHttpsUrl(it, allowedHosts + ALLOWED_PAGE_HOSTS) }
+                    ?: resolveRelativeHttpsUrl(manifestUrl, "./")
+                    ?: manifestUrl
+
+                if (resolvedApkUrl != null) {
+                    Uri.parse(resolvedApkUrl).host?.lowercase()?.let { extraDownloadHosts.add(it) }
+                }
+
+                UpdateCheckResult.UpdateAvailable(
+                    AppReleaseInfo(
+                        tagName = "v$latestVersion",
+                        versionName = latestVersion,
+                        notes = androidObj.optString("notes").trim().take(2000),
+                        apkDownloadUrl = resolvedApkUrl,
+                        htmlUrl = resolvedPageUrl,
+                        sizeBytes = androidObj.optLong("sizeBytes", 0L).coerceAtLeast(0L)
+                    )
+                )
+            }
+        }.getOrElse { e ->
+            UpdateCheckResult.Error(e.localizedMessage ?: "Network error while checking website updates")
+        }
+    }
+
     private fun parseReleaseObject(obj: JSONObject, tag: String, version: String): AppReleaseInfo {
         val rawNotes = obj.optString("body").trim().take(2000)
         val htmlUrl = obj.optString("html_url").trim().takeIf { isAllowedHttpsUrl(it, ALLOWED_PAGE_HOSTS) }
@@ -143,7 +217,8 @@ class AppUpdateManager(private val context: Context) {
         downloadUrl: String,
         onProgress: (Float) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
-        if (!isAllowedHttpsUrl(downloadUrl, ALLOWED_DOWNLOAD_HOSTS)) {
+        val allowedHosts = ALLOWED_DOWNLOAD_HOSTS + extraDownloadHosts
+        if (!isAllowedHttpsUrl(downloadUrl, allowedHosts)) {
             return@withContext Result.failure(SecurityException("Blocked untrusted download URL"))
         }
 
@@ -164,7 +239,7 @@ class AppUpdateManager(private val context: Context) {
                     throw IllegalStateException("Download failed (HTTP ${resp.code})")
                 }
                 val finalUrl = resp.request.url.toString()
-                if (!isAllowedHttpsUrl(finalUrl, ALLOWED_DOWNLOAD_HOSTS)) {
+                if (!isAllowedHttpsUrl(finalUrl, allowedHosts)) {
                     throw SecurityException("Blocked redirect to untrusted host")
                 }
 
@@ -308,6 +383,46 @@ class AppUpdateManager(private val context: Context) {
             if (owner == "." || owner == ".." || repo == "." || repo == "..") return null
             if (!SLUG_SEGMENT_REGEX.matches(owner) || !SLUG_SEGMENT_REGEX.matches(repo)) return null
             return owner to repo
+        }
+
+        /**
+         * Accepts either an HTTPS website URL (auto-resolving updates.json) or a GitHub owner/repo slug.
+         */
+        fun normalizeUpdateSource(raw: String): String? {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) return null
+            val manifest = normalizeWebsiteManifestUrl(trimmed)
+            if (manifest != null) return manifest
+            val slug = normalizeRepoSlug(trimmed) ?: return null
+            return "${slug.first}/${slug.second}"
+        }
+
+        /**
+         * Converts a website URL (e.g. "https://owner.github.io/repo" or "https://example.com/updates.json")
+         * into a strict HTTPS manifest URL. Returns null for GitHub repo links or invalid URLs.
+         */
+        fun normalizeWebsiteManifestUrl(raw: String): String? {
+            val trimmed = raw.trim()
+            if (!trimmed.startsWith("https://", ignoreCase = true)) return null
+            val parsed = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return null
+            val host = parsed.host?.lowercase() ?: return null
+            if (host == "github.com" || host == "www.github.com") return null
+            val path = parsed.encodedPath.orEmpty()
+            return if (path.endsWith(".json", ignoreCase = true)) {
+                trimmed
+            } else {
+                val base = trimmed.substringBefore("#").substringBefore("?").trimEnd('/')
+                "$base/updates.json"
+            }
+        }
+
+        private fun resolveRelativeHttpsUrl(baseManifestUrl: String, candidate: String): String? {
+            val trimmed = candidate.trim()
+            if (trimmed.isBlank()) return null
+            return runCatching {
+                val resolved = java.net.URI(baseManifestUrl).resolve(trimmed).toString()
+                resolved.takeIf { it.startsWith("https://", ignoreCase = true) }
+            }.getOrNull()
         }
 
         fun isAllowedHttpsUrl(rawUrl: String, allowedHosts: Set<String>): Boolean {

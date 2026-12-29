@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { MCP_PRESETS } from "./mcp-catalog.mjs";
 
-export const VERSION = "1.0.0-bata";
+export const VERSION = "1.0.1-bata";
 const PORT = Number(process.env.PORT || 4789);
 const HOST = process.env.HOST || "0.0.0.0";
 
@@ -37,6 +37,7 @@ function ensureConfig() {
         if (!Array.isArray(parsed.mcpServers)) parsed.mcpServers = [];
         if (!Array.isArray(parsed.skills)) parsed.skills = [];
         if (typeof parsed.displayName !== "string") parsed.displayName = "";
+        if (typeof parsed.updateSourceUrl !== "string") parsed.updateSourceUrl = "";
         return parsed;
       }
     } catch { /* regenerate */ }
@@ -47,6 +48,7 @@ function ensureConfig() {
     version: VERSION,
     accountEmail: "",
     displayName: "",
+    updateSourceUrl: "",
     pairingToken: "ad_" + crypto.randomBytes(18).toString("hex"),
     workspaceRoots: defaultRoots.length > 0 ? defaultRoots : [os.homedir()],
     customApps: {},
@@ -326,6 +328,101 @@ function toRawGithubUrl(url) {
   return u;
 }
 
+function compareVersions(current, candidate) {
+  const parse = (raw) => {
+    const clean = String(raw || "").trim().replace(/^[vV]/, "").split("+")[0];
+    const [coreStr, ...preParts] = clean.split("-");
+    const core = coreStr.split(".").map((t) => parseInt(t.replace(/\D.*$/, ""), 10) || 0);
+    const pre = preParts.join("-").split(/[.\-_]/).filter(Boolean);
+    return { core, pre };
+  };
+  const c = parse(current);
+  const n = parse(candidate);
+  const maxCore = Math.max(c.core.length, n.core.length);
+  for (let i = 0; i < maxCore; i++) {
+    const diff = (n.core[i] || 0) - (c.core[i] || 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  if (c.pre.length === 0 && n.pre.length === 0) return 0;
+  if (c.pre.length > 0 && n.pre.length === 0) return 1;
+  if (c.pre.length === 0 && n.pre.length > 0) return -1;
+  const maxPre = Math.max(c.pre.length, n.pre.length);
+  for (let i = 0; i < maxPre; i++) {
+    if (c.pre[i] === undefined) return 1;
+    if (n.pre[i] === undefined) return -1;
+    const cn = /^\d+$/.test(c.pre[i]) ? Number(c.pre[i]) : null;
+    const nn = /^\d+$/.test(n.pre[i]) ? Number(n.pre[i]) : null;
+    if (cn !== null && nn !== null) {
+      if (nn !== cn) return nn > cn ? 1 : -1;
+    } else {
+      const cmp = n.pre[i].toLowerCase().localeCompare(c.pre[i].toLowerCase());
+      if (cmp !== 0) return cmp;
+    }
+  }
+  return 0;
+}
+
+export async function checkDesktopUpdates(sourceInput) {
+  const trimmed = String(sourceInput || "").trim();
+  if (!trimmed) throw new Error("กรุณาใส่ URL เว็บไซต์ (ดึง updates.json) หรือ GitHub owner/repo");
+  const isWebsite = /^https:\/\//i.test(trimmed) && !/^https:\/\/(www\.)?github\.com\//i.test(trimmed);
+  if (isWebsite) {
+    const parsed = new URL(trimmed);
+    const manifestUrl = parsed.pathname.toLowerCase().endsWith(".json")
+      ? trimmed
+      : `${trimmed.split("#")[0].split("?")[0].replace(/\/+$/, "")}/updates.json`;
+    const resp = await fetch(manifestUrl, { headers: { Accept: "application/json", "Cache-Control": "no-cache" } });
+    if (!resp.ok) throw new Error(`ดึง updates.json ไม่สำเร็จ (HTTP ${resp.status})`);
+    const data = await resp.json();
+    const win = data && data.windows;
+    if (!win || !win.version) throw new Error("ไฟล์ updates.json ไม่มีข้อมูล windows.version");
+    const latestVersion = String(win.version).replace(/^[vV]/, "").trim();
+    const resolveUrl = (u) => {
+      if (!u) return "";
+      try {
+        const out = new URL(String(u), manifestUrl).toString();
+        return /^https:\/\//i.test(out) ? out : "";
+      } catch { return ""; }
+    };
+    const isNewer = compareVersions(VERSION, latestVersion) > 0;
+    return {
+      ok: true,
+      status: isNewer ? "available" : "up_to_date",
+      currentVersion: VERSION,
+      latestVersion,
+      notes: String(win.notes || "").slice(0, 1200),
+      downloadUrl: resolveUrl(win.downloadUrl),
+      pageUrl: resolveUrl(win.pageUrl || "./") || manifestUrl,
+      manifestUrl
+    };
+  }
+  const ghMatch = trimmed.replace(/^https?:\/\/github\.com\//i, "").match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/);
+  if (!ghMatch) throw new Error("รูปแบบไม่ถูกต้อง กรุณาใส่ https:// URL หรือ GitHub owner/repo");
+  const apiUrl = `https://api.github.com/repos/${ghMatch[1]}/${ghMatch[2].replace(/\.git$/i, "")}/releases?per_page=10`;
+  const resp = await fetch(apiUrl, { headers: { Accept: "application/vnd.github+json", "User-Agent": `AetherDeckAi-Desktop/${VERSION}` } });
+  if (!resp.ok) throw new Error(`ตรวจสอบ GitHub Releases ไม่สำเร็จ (HTTP ${resp.status})`);
+  const list = await resp.json();
+  let best = null;
+  for (const rel of Array.isArray(list) ? list : []) {
+    if (rel.draft) continue;
+    const tag = String(rel.tag_name || "").replace(/^desktop-/i, "").replace(/^[vV]/, "").trim();
+    if (!tag || compareVersions(VERSION, tag) <= 0) continue;
+    const exeAsset = (rel.assets || []).find((a) => /\.exe$/i.test(String(a.name || "")));
+    if (!best || compareVersions(best.latestVersion, tag) > 0) {
+      best = {
+        ok: true,
+        status: "available",
+        currentVersion: VERSION,
+        latestVersion: tag,
+        notes: String(rel.body || "").slice(0, 1200),
+        downloadUrl: exeAsset && isSafeHttpUrl(exeAsset.browser_download_url) ? exeAsset.browser_download_url : "",
+        pageUrl: isSafeHttpUrl(rel.html_url) ? rel.html_url : ""
+      };
+    }
+  }
+  return best || { ok: true, status: "up_to_date", currentVersion: VERSION, latestVersion: VERSION, notes: "", downloadUrl: "", pageUrl: "" };
+}
+
 function getStatusSnapshot(includeToken = false) {
   const activeMcp = config.mcpServers.filter((m) => m.isEnabled).length;
   const activeSkills = config.skills.filter((s) => s.isEnabled).length;
@@ -334,6 +431,7 @@ function getStatusSnapshot(includeToken = false) {
     version: VERSION,
     accountEmail: config.accountEmail,
     displayName: config.displayName || "",
+    updateSourceUrl: config.updateSourceUrl || "",
     workspaceRoots: config.workspaceRoots,
     lanUrls: getLanUrls(),
     extensionConnected: isExtensionConnected(),
@@ -557,6 +655,7 @@ export async function handleLocalCall(action, payload = {}) {
     case "account:save": {
       if (typeof payload.accountEmail === "string") config.accountEmail = payload.accountEmail.trim().toLowerCase();
       if (typeof payload.displayName === "string") config.displayName = payload.displayName.trim().slice(0, 40);
+      if (typeof payload.updateSourceUrl === "string") config.updateSourceUrl = payload.updateSourceUrl.trim().slice(0, 300);
       if (Array.isArray(payload.workspaceRoots)) {
         const cleaned = payload.workspaceRoots.map((p) => path.resolve(String(p || "").trim())).filter((p) => p && fs.existsSync(p));
         if (cleaned.length > 0) config.workspaceRoots = [...new Set(cleaned)];
@@ -565,6 +664,8 @@ export async function handleLocalCall(action, payload = {}) {
       logAction("settings", `Updated profile/workspace`);
       return getStatusSnapshot(true);
     }
+    case "updates:check":
+      return checkDesktopUpdates(payload.sourceUrl ?? config.updateSourceUrl ?? "");
     case "token:rotate": {
       config.pairingToken = "ad_" + crypto.randomBytes(18).toString("hex");
       saveConfig();

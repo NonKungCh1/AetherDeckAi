@@ -1,0 +1,18 @@
+{
+  "appName": "AetherDeckAi",
+  "updatedAt": "2026-12-29",
+  "android": {
+    "version": "2.3.1-bata",
+    "downloadUrl": "./downloads/AetherDeckAi-2.3.1-bata.apk",
+    "pageUrl": "./",
+    "notes": "AetherDeckAi 2.3.1-bata for Android. Starting at 2.4.0 the Android package ID will move to com.nonkungch.AetherDeckAi.",
+    "sizeBytes": 31826040
+  },
+  "windows": {
+    "version": "1.0.1-bata",
+    "downloadUrl": "./downloads/AetherDeckAi-Desktop-1.0.1-bata.zip",
+    "pageUrl": "./",
+    "notes": "AetherDeckAi Desktop 1.0.1-bata (Native Electron, Antigravity UI, MCP & Skill plugins).",
+    "sizeBytes": 844550
+  }
+}

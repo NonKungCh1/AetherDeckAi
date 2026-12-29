@@ -8,7 +8,7 @@ const ROOT_DIR = path.resolve(__dirname, "..");
 const RELEASE_DIR = path.join(ROOT_DIR, "release");
 
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"));
-const VERSION = pkg.version || "1.0.0-bata";
+const VERSION = pkg.version || "1.0.1-bata";
 const EXPECTED_EXE = path.join(RELEASE_DIR, `AetherDeckAi-Desktop-${VERSION}.exe`);
 
 function run(cmd, args, opts = {}) {
@@ -25,9 +25,12 @@ if (!fs.existsSync(path.join(__dirname, "node_modules", "electron-builder"))) {
   process.exit(1);
 }
 
+const skipSignEdit = process.env.SKIP_WIN_CODESIGN === "1" || process.argv.includes("--no-sign-edit");
+const builderArgs = ["electron-builder", "--win", "portable", "--x64", "--publish", "never"];
+if (skipSignEdit) builderArgs.push("-c.win.signAndEditExecutable=false");
 console.log(`Building native Electron Windows EXE (no WebApp, no Edge/Chrome wrapper) v${VERSION}...`);
 const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
-run(npxCmd, ["electron-builder", "--win", "portable", "--x64", "--publish", "never"]);
+run(npxCmd, builderArgs);
 
 if (!fs.existsSync(EXPECTED_EXE)) {
   throw new Error(`Expected EXE not found at ${EXPECTED_EXE}`);

@@ -1199,7 +1199,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             }
             if (prefs.value.desktopBridgeUrl.isNotBlank() && getDesktopBridgeToken().isNotBlank()) {
                 val extReady = _desktopBridgeStatus.value?.extensionConnected == true
-                appendLine("\n### Connected PC Companion (AetherDeckAi Desktop 1.0.0-bata)")
+                appendLine("\n### Connected PC Companion (AetherDeckAi Desktop 1.0.1-bata)")
                 appendLine("You can control the user's paired computer (same account). Browser Extension connected: $extReady.")
                 appendLine("To execute an action on the user's PC, emit ONE fenced block:")
                 appendLine("```desktop_call")
@@ -1853,12 +1853,11 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             }
             return
         }
-        val slug = AppUpdateManager.normalizeRepoSlug(trimmed)
-        if (slug == null) {
+        val normalized = AppUpdateManager.normalizeUpdateSource(trimmed)
+        if (normalized == null) {
             _events.tryEmit(invalidMsg)
             return
         }
-        val normalized = "${slug.first}/${slug.second}"
         viewModelScope.launch {
             container.preferences.setUpdateRepoUrl(normalized)
             _events.tryEmit(savedMsg)

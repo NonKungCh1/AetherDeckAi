@@ -24,9 +24,11 @@ jobs:
         working-directory: desktop
         run: npm install --no-audit --no-fund
 
-      - name: Build native Electron Windows portable EXE (no WebApp)
+      - name: Build native Electron Portable EXE & 6-page Setup Installer (NSIS)
         working-directory: desktop
-        run: npx electron-builder --win portable --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --win portable nsis --x64 --publish never
 
       - name: Package Browser Extension ZIP & compute checksums
         id: exe_meta
@@ -34,27 +36,35 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path release | Out-Null
           Compress-Archive -Path browser-extension -DestinationPath release/AetherDeckAi-Extension-1.0.0-bata.zip -Force
-          $exe = Get-Item "release/AetherDeckAi-Desktop-*.exe" | Where-Object { $_.Name -notmatch "Setup" } | Select-Object -First 1
-          if (-not $exe) { throw "Desktop EXE was not generated!" }
-          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "exe_name=$($exe.Name)"
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "exe_sha256=$hash"
+          $portable = Get-Item "release/AetherDeckAi-Desktop-*.exe" | Where-Object { $_.Name -notmatch "Setup" } | Select-Object -First 1
+          $setup = Get-Item "release/AetherDeckAi-Desktop-Setup-*.exe" | Select-Object -First 1
+          if (-not $portable -or -not $setup) { throw "Expected EXE/Setup outputs were not generated!" }
+          $pHash = (Get-FileHash $portable.FullName -Algorithm SHA256).Hash.ToLower()
+          $sHash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "portable_name=$($portable.Name)"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "portable_sha256=$pHash"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "setup_name=$($setup.Name)"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "setup_sha256=$sHash"
 
-      - name: Upload Electron EXE artifact
+      - name: Upload Desktop artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.exe_meta.outputs.exe_name }}
-          path: release/${{ steps.exe_meta.outputs.exe_name }}
+          name: AetherDeckAi-Desktop-Windows
+          path: |
+            release/${{ steps.exe_meta.outputs.portable_name }}
+            release/${{ steps.exe_meta.outputs.setup_name }}
 
-      - name: Publish Desktop EXE & Extension to GitHub Releases
+      - name: Publish Desktop EXEs & Extension to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: desktop-v1.0.0-bata
-          name: AetherDeckAi Desktop 1.0.0-bata (Electron EXE)
+          tag_name: desktop-v1.0.1-bata
+          name: AetherDeckAi Desktop 1.0.1-bata (Setup & Portable)
           prerelease: true
           body: |
-            AetherDeckAi Desktop 1.0.0-bata for Windows x64 — Native Electron IDE (No WebApp, no Edge/Chrome wrapper)
-            - EXE SHA-256: `${{ steps.exe_meta.outputs.exe_sha256 }}`
+            AetherDeckAi Desktop 1.0.1-bata for Windows x64 — Native Electron IDE (No WebApp)
+            - 6-Page Setup Installer SHA-256: `${{ steps.exe_meta.outputs.setup_sha256 }}`
+            - Portable EXE SHA-256: `${{ steps.exe_meta.outputs.portable_sha256 }}`
           files: |
-            release/${{ steps.exe_meta.outputs.exe_name }}
+            release/${{ steps.exe_meta.outputs.setup_name }}
+            release/${{ steps.exe_meta.outputs.portable_name }}
             release/AetherDeckAi-Extension-1.0.0-bata.zip

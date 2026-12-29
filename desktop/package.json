@@ -1,7 +1,7 @@
 {
   "name": "aetherdeckai-desktop",
-  "version": "1.0.0-bata",
-  "description": "AetherDeckAi Desktop (1.0.0-bata) — Native Electron AI IDE & PC bridge (no WebApp, no Edge/Chrome wrapper).",
+  "version": "1.0.1-bata",
+  "description": "AetherDeckAi Desktop (1.0.1-bata) — Native Electron AI IDE & PC bridge (no WebApp, no Edge/Chrome wrapper).",
   "type": "module",
   "main": "electron-main.cjs",
   "scripts": {
@@ -50,7 +50,16 @@
     "nsis": {
       "artifactName": "AetherDeckAi-Desktop-Setup-${version}.exe",
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "displayLanguageSelector": true,
+      "installerLanguages": [
+        "th_TH",
+        "en_US"
+      ],
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": false,
+      "runAfterFinish": true,
+      "include": "build/installer.nsh"
     }
   },
   "author": "NonKungCh",

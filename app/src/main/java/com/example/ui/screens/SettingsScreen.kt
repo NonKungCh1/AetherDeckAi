@@ -465,7 +465,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 1.55 AetherDeckAi PC Companion (1.0.0-bata) Bridge Card
+            // 1.55 AetherDeckAi PC Companion (1.0.1-bata) Bridge Card
             item(key = "desktop_companion_card") {
                 var pcUrl by remember(prefs.desktopBridgeUrl) { mutableStateOf(prefs.desktopBridgeUrl) }
                 var pcToken by remember { mutableStateOf("") }
@@ -494,7 +494,7 @@ fun SettingsScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "PC Companion (v1.0.0-bata)",
+                                text = "PC Companion (v1.0.1-bata)",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 modifier = Modifier.weight(1f)
                             )

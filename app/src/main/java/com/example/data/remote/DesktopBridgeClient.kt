@@ -64,7 +64,7 @@ object DesktopBridgeClient {
                 val json = JSONObject(raw)
                 DesktopHealthStatus(
                     ok = json.optBoolean("ok", true),
-                    version = json.optString("version", "1.0.0-bata"),
+                    version = json.optString("version", "1.0.1-bata"),
                     accountEmail = json.optString("accountEmail", ""),
                     extensionConnected = json.optBoolean("extensionConnected", false),
                     platform = json.optString("platform", "")

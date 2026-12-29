@@ -20,9 +20,18 @@ if not exist "node_modules\electron-builder" (
   )
 )
 
-echo [2/2] Building AetherDeckAi-Desktop-1.0.0-bata.exe ...
 set CSC_IDENTITY_AUTO_DISCOVERY=false
-call npm run build:exe
+set EXTRA_BUILDER_ARGS=
+
+net session >nul 2>&1
+if errorlevel 1 (
+  echo [INFO] Standard user mode detected - skipping winCodeSign archive so macOS symlinks will not fail.
+  echo [INFO] ^(The app window and taskbar icon inside AetherDeckAi still work normally.^)
+  set EXTRA_BUILDER_ARGS=-c.win.signAndEditExecutable=false
+)
+
+echo [2/2] Building AetherDeckAi-Desktop-1.0.1-bata.exe ...
+call npx electron-builder --win portable --x64 --publish never %EXTRA_BUILDER_ARGS%
 if errorlevel 1 (
   echo [ERROR] Build failed. See the error output above.
   pause
@@ -31,7 +40,7 @@ if errorlevel 1 (
 
 echo.
 echo [DONE] Your EXE file is ready at:
-echo %~dp0..\release\AetherDeckAi-Desktop-1.0.0-bata.exe
+echo %~dp0..\release\AetherDeckAi-Desktop-1.0.1-bata.exe
 echo.
 if exist "%~dp0..\release" explorer "%~dp0..\release"
 pause
