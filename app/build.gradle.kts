@@ -18,8 +18,8 @@ android {
     applicationId = "com.aistudio.omniai.nkchx"
     minSdk = 24
     targetSdk = 37
-    versionCode = 17
-    versionName = "2.3.1-bata"
+    versionCode = 18
+    versionName = "2.3.2-bata"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

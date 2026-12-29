@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { MCP_PRESETS, MCP_CATEGORIES } from "./mcp-catalog.mjs";
 
-export const VERSION = "1.0.1-bata";
+export const VERSION = "1.0.2-bata";
 const PORT = Number(process.env.PORT || 4789);
 const HOST = process.env.HOST || "0.0.0.0";
 
@@ -43,6 +43,7 @@ function ensureConfig() {
         if (typeof parsed.syncedAt !== "number") parsed.syncedAt = 0;
         if (typeof parsed.displayName !== "string") parsed.displayName = "";
         if (typeof parsed.updateSourceUrl !== "string") parsed.updateSourceUrl = "";
+        if (typeof parsed.remoteUrl !== "string") parsed.remoteUrl = "";
         if (!parsed.googleOAuth || typeof parsed.googleOAuth !== "object") {
           parsed.googleOAuth = { clientId: "", clientSecret: "" };
         }
@@ -60,6 +61,7 @@ function ensureConfig() {
     accountEmail: "",
     displayName: "",
     updateSourceUrl: "",
+    remoteUrl: "",
     googleOAuth: { clientId: "", clientSecret: "" },
     pairingToken: "ad_" + crypto.randomBytes(18).toString("hex"),
     workspaceRoots: defaultRoots.length > 0 ? defaultRoots : [os.homedir()],
@@ -367,10 +369,119 @@ function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
 }
 
+const MAX_MODELS = 1000;
+
+let lastMobileVersion = "";
+let lastMobileSeenAt = 0;
+
+let tunnelProc = null;
+const tunnelState = { status: "stopped", url: "", error: "", startedAt: 0 };
+
+function getTunnelSummary() {
+  return {
+    status: tunnelState.status,
+    url: tunnelState.url || "",
+    savedUrl: config.remoteUrl || "",
+    effectiveUrl: tunnelState.url || config.remoteUrl || "",
+    error: tunnelState.error || "",
+    startedAt: tunnelState.startedAt || 0
+  };
+}
+
+function stopRemoteTunnel() {
+  if (tunnelProc) {
+    try { tunnelProc.kill(); } catch { /* ignore */ }
+    tunnelProc = null;
+  }
+  tunnelState.status = "stopped";
+  tunnelState.url = "";
+  tunnelState.error = "";
+  tunnelState.startedAt = 0;
+  return getTunnelSummary();
+}
+
+function startRemoteTunnel() {
+  if (tunnelProc) {
+    return Promise.resolve({ ok: true, ...getTunnelSummary() });
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    tunnelState.status = "starting";
+    tunnelState.url = "";
+    tunnelState.error = "";
+    tunnelState.startedAt = Date.now();
+    const finish = (ok, extra = {}) => {
+      if (settled) return;
+      settled = true;
+      resolve({ ok, ...getTunnelSummary(), ...extra });
+    };
+    const timer = setTimeout(() => {
+      if (tunnelState.url) finish(true);
+      else finish(true, { pending: true });
+    }, 15_000);
+
+    try {
+      const child = spawn(
+        "cloudflared",
+        ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${PORT}`],
+        { shell: false, stdio: ["ignore", "pipe", "pipe"], windowsHide: true }
+      );
+      tunnelProc = child;
+      const handleChunk = (chunk) => {
+        const txt = String(chunk || "");
+        const m = txt.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+        if (m && m[0] && tunnelState.url !== m[0]) {
+          tunnelState.url = m[0];
+          tunnelState.status = "running";
+          tunnelState.error = "";
+          logAction("tunnel", `Remote Tunnel active: ${m[0]}`);
+          clearTimeout(timer);
+          finish(true);
+        }
+      };
+      child.stdout?.on("data", handleChunk);
+      child.stderr?.on("data", handleChunk);
+      child.on("error", (err) => {
+        clearTimeout(timer);
+        tunnelProc = null;
+        tunnelState.status = "error";
+        tunnelState.error = err && err.code === "ENOENT"
+          ? "ไม่พบ cloudflared ในเครื่อง — ติดตั้ง Cloudflare Tunnel (cloudflared) หรือวาง Remote HTTPS URL (Tailscale / ngrok) ด้านล่างได้ทันที"
+          : (err?.message || "เปิด Remote Tunnel ไม่สำเร็จ");
+        finish(false, { error: tunnelState.error });
+      });
+      child.on("exit", (code) => {
+        clearTimeout(timer);
+        tunnelProc = null;
+        if (tunnelState.status !== "error") {
+          tunnelState.status = "stopped";
+          if (code && code !== 0 && !tunnelState.url) {
+            tunnelState.error = `cloudflared exited with code ${code}`;
+          }
+        }
+        tunnelState.url = "";
+        finish(false, { error: tunnelState.error || "Tunnel closed" });
+      });
+    } catch (err) {
+      clearTimeout(timer);
+      tunnelProc = null;
+      tunnelState.status = "error";
+      tunnelState.error = err?.message || "เปิด Remote Tunnel ไม่สำเร็จ";
+      finish(false, { error: tunnelState.error });
+    }
+  });
+}
+
+process.on("exit", () => { try { tunnelProc?.kill(); } catch { /* ignore */ } });
+process.on("SIGINT", () => { stopRemoteTunnel(); process.exit(0); });
+process.on("SIGTERM", () => { stopRemoteTunnel(); process.exit(0); });
+
 const PROVIDER_DEFAULTS = {
   ollama: { baseUrl: "http://127.0.0.1:11434", model: "qwen2.5-coder:7b" },
   openrouter: { baseUrl: "https://openrouter.ai/api", model: "meta-llama/llama-3.3-70b-instruct:free" },
+  opencode: { baseUrl: "https://opencode.ai/zen/v1", model: "big-pickle" },
   gemini: { baseUrl: "https://generativelanguage.googleapis.com", model: "gemini-2.5-flash" },
+  antigravity: { baseUrl: "https://generativelanguage.googleapis.com", model: "gemini-2.5-flash" },
   openai: { baseUrl: "https://api.openai.com", model: "gpt-4o-mini" },
   groq: { baseUrl: "https://api.groq.com/openai", model: "llama-3.3-70b-versatile" },
   deepseek: { baseUrl: "https://api.deepseek.com", model: "deepseek-chat" },
@@ -383,6 +494,8 @@ const PROVIDER_DEFAULTS = {
 
 function normalizeProviderType(raw) {
   const p = String(raw || "").trim().toLowerCase();
+  if (p.includes("opencode")) return "opencode";
+  if (p.includes("antigravity")) return "antigravity";
   if (p.includes("gemini") || p.includes("google")) return "gemini";
   if (p.includes("openrouter")) return "openrouter";
   if (p.includes("groq")) return "groq";
@@ -401,24 +514,38 @@ function defaultBaseUrlForProvider(provider) {
   return (PROVIDER_DEFAULTS[key] && PROVIDER_DEFAULTS[key].baseUrl) || "https://api.openai.com";
 }
 
-function isFreeModelEntry(id, provider, pricing) {
-  const low = String(id || "").toLowerCase();
-  if (provider === "ollama") return true;
-  if (low.includes(":free") || low.includes("(free)") || low.endsWith("-free")) return true;
-  if (pricing && typeof pricing === "object") {
-    const prompt = Number(pricing.prompt);
-    const completion = Number(pricing.completion);
-    if (Number.isFinite(prompt) && Number.isFinite(completion) && prompt === 0 && completion === 0) return true;
+function isZeroPriceObj(obj, keys) {
+  if (!obj || typeof obj !== "object") return false;
+  let found = false;
+  for (const k of keys) {
+    if (!(k in obj)) continue;
+    const n = Number(obj[k]);
+    if (!Number.isFinite(n)) return false;
+    found = true;
+    if (n !== 0) return false;
   }
-  if (provider === "gemini" && (low.includes("flash") || low.includes("gemma"))) return true;
-  if (provider === "groq" && (low.includes("llama") || low.includes("gemma") || low.includes("qwen") || low.includes("mixtral"))) return true;
+  return found;
+}
+
+function isFreeModelEntry(id, provider, pricing, meta = null) {
+  const low = String(id || "").toLowerCase();
+  if (meta && (meta.free === true || meta.is_free === true || meta.isFree === true || String(meta.tier || "").toLowerCase() === "free")) return true;
+  if (provider === "ollama") return true;
+  if (low.includes(":free") || low.includes("(free)") || low.endsWith("-free") || low.endsWith("_free") || low.includes("/free") ||
+      low === "big-pickle" || low === "gpt-5-nano" || low === "grok-code") return true;
+  if (isZeroPriceObj(pricing, ["prompt", "completion"]) ||
+      isZeroPriceObj(pricing, ["input", "output"]) ||
+      isZeroPriceObj(meta?.cost, ["input", "output"])) return true;
+  if ((provider === "gemini" || provider === "antigravity") && (low.includes("flash") || low.includes("gemma"))) return true;
+  if (provider === "groq" && (low.includes("llama") || low.includes("gemma") || low.includes("qwen") || low.includes("mixtral") || low.includes("deepseek"))) return true;
+  if (provider === "opencode" && (low.includes("free") || low.includes("big-pickle") || low.includes("gpt-5-nano") || low.includes("mimo-") || low.includes("nemotron-") || low.includes("trinity-"))) return true;
   return false;
 }
 
 function sanitizeSyncedProvider(p) {
   const providerType = normalizeProviderType(p.providerType || p.provider || p.name);
   const models = Array.isArray(p.models)
-    ? [...new Set(p.models.map((m) => String(m || "").trim()).filter(Boolean))].slice(0, 250)
+    ? [...new Set(p.models.map((m) => String(m || "").trim()).filter(Boolean))].slice(0, MAX_MODELS)
     : [];
   const hasKey = Boolean(p.apiKey && String(p.apiKey).trim().length > 0);
   return {
@@ -820,6 +947,9 @@ function getStatusSnapshot(includeToken = false) {
     updateSourceUrl: config.updateSourceUrl || "",
     workspaceRoots: config.workspaceRoots,
     lanUrls: getLanUrls(),
+    tunnel: getTunnelSummary(),
+    lastMobileVersion,
+    lastMobileSeenAt,
     extensionConnected: isExtensionConnected(),
     extensionInfo,
     allowedApps: Object.keys(APP_COMMANDS),
@@ -1423,6 +1553,22 @@ export async function handleLocalCall(action, payload = {}) {
     case "ai:syncApply": {
       return applyMobileAiSync(payload);
     }
+    case "tunnel:status":
+      return { ok: true, ...getTunnelSummary() };
+    case "tunnel:start":
+      return startRemoteTunnel();
+    case "tunnel:stop":
+      return { ok: true, ...stopRemoteTunnel() };
+    case "tunnel:saveUrl": {
+      const rawUrl = String(payload.url || "").trim();
+      if (rawUrl && !isSafeHttpUrl(rawUrl)) {
+        throw new Error("Remote URL ต้องขึ้นต้นด้วย https:// หรือ http://");
+      }
+      config.remoteUrl = rawUrl.replace(/\/+$/, "");
+      saveConfig();
+      logAction("tunnel_url", config.remoteUrl || "cleared");
+      return { ok: true, ...getTunnelSummary() };
+    }
     case "ai:chat":
       return runAiChat(payload);
     default:
@@ -1431,7 +1577,11 @@ export async function handleLocalCall(action, payload = {}) {
 }
 
 function applyMobileAiSync(payload) {
-  const incoming = Array.isArray(payload?.providers) ? payload.providers.slice(0, 40) : [];
+  if (typeof payload?.mobileVersion === "string" && payload.mobileVersion.trim()) {
+    lastMobileVersion = payload.mobileVersion.trim().slice(0, 40);
+    lastMobileSeenAt = Date.now();
+  }
+  const incoming = Array.isArray(payload?.providers) ? payload.providers.slice(0, 60) : [];
   if (incoming.length === 0) throw new Error("ไม่มีรายการโมเดลหรือ Provider จากมือถือ");
   const prevById = new Map((config.syncedProviders || []).map((p) => [p.id, p]));
   const merged = incoming.map((raw) => {
@@ -1439,7 +1589,7 @@ function applyMobileAiSync(payload) {
     const prev = prevById.get(id);
     const providerType = normalizeProviderType(raw.providerType || raw.provider || raw.name);
     const models = Array.isArray(raw.models)
-      ? [...new Set(raw.models.map((m) => String(m || "").trim()).filter(Boolean))].slice(0, 250)
+      ? [...new Set(raw.models.map((m) => String(m || "").trim()).filter(Boolean))].slice(0, MAX_MODELS)
       : [];
     const incomingKey = typeof raw.apiKey === "string" ? raw.apiKey.trim() : "";
     const apiKey = incomingKey || (prev?.apiKey || "");
@@ -1471,11 +1621,40 @@ function applyMobileAiSync(payload) {
   }
   saveConfig();
   const modelCount = getSyncedModelCount();
-  logAction("ai_sync", `Synced ${merged.length} providers / ${modelCount} models from mobile`);
+  logAction("ai_sync", `Synced ${merged.length} providers / ${modelCount} models from mobile${lastMobileVersion ? ` (v${lastMobileVersion})` : ""}`);
   return { ok: true, providerCount: merged.length, modelCount, syncedAt: config.syncedAt, ai: getAiSummary() };
 }
 
-async function fetchLiveModels(payload = {}) {
+function extractModelEntriesFromJson(data) {
+  if (!data) return [];
+  const list = Array.isArray(data)
+    ? data
+    : Array.isArray(data.data)
+      ? data.data
+      : Array.isArray(data.models)
+        ? data.models
+        : Array.isArray(data.items)
+          ? data.items
+          : Array.isArray(data.result?.data)
+            ? data.result.data
+            : Array.isArray(data.result)
+              ? data.result
+              : null;
+  if (list) {
+    return list.map((m) => (typeof m === "string" ? { id: m.trim() } : m)).filter(Boolean);
+  }
+  const mapObj = (data.data && typeof data.data === "object")
+    ? data.data
+    : (data.models && typeof data.models === "object") ? data.models : null;
+  if (mapObj) {
+    return Object.entries(mapObj).map(([k, v]) =>
+      v && typeof v === "object" ? { id: String(v.id || k).trim(), ...v } : { id: String(k).trim() }
+    );
+  }
+  return [];
+}
+
+export async function fetchLiveModels(payload = {}) {
   let provider = normalizeProviderType(payload.provider || config.ai?.provider || "ollama");
   let baseUrl = String(payload.baseUrl || config.ai?.baseUrl || defaultBaseUrlForProvider(provider)).trim().replace(/\/+$/, "");
   let apiKey = typeof payload.apiKey === "string" && payload.apiKey.trim() ? payload.apiKey.trim() : "";
@@ -1488,7 +1667,7 @@ async function fetchLiveModels(payload = {}) {
   if (!apiKey && provider !== "ollama" && config.ai?.provider === provider) {
     apiKey = String(config.ai?.apiKey || "").trim();
   }
-  if (provider !== "ollama" && !apiKey) {
+  if (provider !== "ollama" && provider !== "opencode" && !apiKey) {
     throw new Error(`กรุณาใส่ API Key สำหรับ ${provider} ก่อนดึงรายชื่อโมเดล`);
   }
   if (!isSafeHttpUrl(baseUrl)) {
@@ -1496,6 +1675,9 @@ async function fetchLiveModels(payload = {}) {
   }
 
   let models = [];
+  const excluded = ["embedding", "embed-", "whisper", "tts-", "-tts", "dall-e", "moderation", "imagen", "veo-", "sora"];
+  const keepChatModel = (id) => id && !excluded.some((ex) => id.toLowerCase().includes(ex));
+
   if (provider === "ollama") {
     const resp = await fetch(`${baseUrl}/api/tags`);
     if (!resp.ok) throw new Error(`Ollama HTTP ${resp.status}`);
@@ -1503,50 +1685,99 @@ async function fetchLiveModels(payload = {}) {
     models = (Array.isArray(data?.models) ? data.models : [])
       .map((m) => ({ id: String(m.name || m.model || "").trim(), isFree: true }))
       .filter((m) => m.id);
-  } else if (provider === "gemini") {
-    const resp = await fetch(`${baseUrl}/v1beta/models?pageSize=200&key=${encodeURIComponent(apiKey)}`);
-    if (!resp.ok) throw new Error(`Gemini HTTP ${resp.status}`);
-    const data = await resp.json();
-    models = (Array.isArray(data?.models) ? data.models : [])
-      .filter((m) => !Array.isArray(m.supportedGenerationMethods) || m.supportedGenerationMethods.includes("generateContent"))
-      .map((m) => String(m.name || "").replace(/^models\//, "").trim())
-      .filter(Boolean)
-      .slice(0, 150)
-      .map((id) => ({ id, isFree: isFreeModelEntry(id, "gemini", null) }));
+  } else if (provider === "gemini" || provider === "antigravity") {
+    const collected = new Map();
+    let pageToken = "";
+    for (let page = 0; page < 12; page++) {
+      const tokParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "";
+      const apiBase = baseUrl.endsWith("/v1beta") ? baseUrl : `${baseUrl}/v1beta`;
+      const resp = await fetch(`${apiBase}/models?pageSize=200${tokParam}`, {
+        headers: { "x-goog-api-key": apiKey }
+      });
+      if (!resp.ok) throw new Error(`Gemini HTTP ${resp.status}`);
+      const data = await resp.json();
+      for (const m of (Array.isArray(data?.models) ? data.models : [])) {
+        if (Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.length > 0 && !m.supportedGenerationMethods.includes("generateContent")) continue;
+        const id = String(m.name || "").replace(/^models\//, "").trim();
+        if (!keepChatModel(id)) continue;
+        collected.set(id, { id, isFree: isFreeModelEntry(id, provider, null, m) });
+      }
+      pageToken = typeof data?.nextPageToken === "string" ? data.nextPageToken : "";
+      if (!pageToken) break;
+    }
+    models = [...collected.values()].slice(0, MAX_MODELS);
   } else if (provider === "anthropic") {
     const endpoint = baseUrl.endsWith("/v1") ? `${baseUrl}/models` : `${baseUrl}/v1/models`;
-    const resp = await fetch(endpoint, {
-      headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }
-    });
-    if (!resp.ok) throw new Error(`Anthropic HTTP ${resp.status}`);
-    const data = await resp.json();
-    models = (Array.isArray(data?.data) ? data.data : [])
-      .map((m) => String(m.id || "").trim())
-      .filter(Boolean)
-      .slice(0, 100)
-      .map((id) => ({ id, isFree: false }));
-  } else {
-    const candidates = baseUrl.endsWith("/v1") || baseUrl.endsWith("/v1beta/openai")
-      ? [`${baseUrl}/models`]
-      : [`${baseUrl}/v1/models`, `${baseUrl}/models`];
-    let lastErr = null;
-    let data = null;
-    for (const url of candidates) {
-      try {
-        const resp = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` } });
-        if (resp.ok) { data = await resp.json(); break; }
-        lastErr = new Error(`${provider} HTTP ${resp.status}`);
-      } catch (e) { lastErr = e; }
+    const collected = new Map();
+    let afterId = "";
+    for (let page = 0; page < 10; page++) {
+      const afterParam = afterId ? `&after_id=${encodeURIComponent(afterId)}` : "";
+      const resp = await fetch(`${endpoint}?limit=1000${afterParam}`, {
+        headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }
+      });
+      if (!resp.ok) throw new Error(`Anthropic HTTP ${resp.status}`);
+      const data = await resp.json();
+      for (const m of (Array.isArray(data?.data) ? data.data : [])) {
+        const id = String(m.id || "").trim();
+        if (id) collected.set(id, { id, isFree: false });
+      }
+      if (data?.has_more && data?.last_id && data.last_id !== afterId) afterId = String(data.last_id);
+      else break;
     }
-    if (!data) throw lastErr || new Error("ดึงรายชื่อโมเดลไม่สำเร็จ");
-    const rawList = Array.isArray(data?.data) ? data.data : (Array.isArray(data?.models) ? data.models : []);
-    models = rawList
-      .map((m) => {
-        const id = String(m.id || m.name || "").trim();
-        return { id, isFree: isFreeModelEntry(id, provider, m.pricing || null) };
-      })
-      .filter((m) => m.id)
-      .slice(0, 250);
+    models = [...collected.values()].slice(0, MAX_MODELS);
+  } else {
+    const candidates = [
+      `${baseUrl}/models`,
+      !baseUrl.endsWith("/v1") ? `${baseUrl}/v1/models` : null,
+      baseUrl.endsWith("/v1") ? `${baseUrl.slice(0, -3)}/models` : null,
+      (provider === "opencode" || baseUrl.includes("opencode.ai")) ? "https://opencode.ai/zen/v1/models" : null,
+      (provider === "opencode" || baseUrl.includes("opencode.ai")) ? "https://opencode.ai/api/v1/models" : null
+    ].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i);
+
+    let lastErr = null;
+    const collected = new Map();
+    for (const endpoint of candidates) {
+      let cursor = "";
+      let okThis = false;
+      for (let page = 0; page < 10; page++) {
+        try {
+          const url = cursor
+            ? `${endpoint}${endpoint.includes("?") ? "&" : "?"}after_id=${encodeURIComponent(cursor)}&limit=1000`
+            : endpoint;
+          const headers = { Accept: "application/json" };
+          if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+          const resp = await fetch(url, { headers });
+          if (!resp.ok) {
+            lastErr = new Error(`${provider} HTTP ${resp.status}`);
+            if (resp.status === 404 || resp.status === 405) break;
+            if (!okThis) throw lastErr;
+            break;
+          }
+          const data = await resp.json();
+          const rawList = extractModelEntriesFromJson(data);
+          if (rawList.length === 0 && page === 0) break;
+          okThis = true;
+          const before = collected.size;
+          for (const m of rawList) {
+            const id = String(m.id || m.name || m.model || "").trim();
+            if (!keepChatModel(id)) continue;
+            collected.set(id, { id, isFree: isFreeModelEntry(id, provider, m.pricing || m.price || null, m) });
+          }
+          const nextCursor = data?.last_id || data?.next_cursor || data?.nextPageToken || "";
+          if (data?.has_more && nextCursor && collected.size > before && String(nextCursor) !== cursor) {
+            cursor = String(nextCursor);
+          } else {
+            break;
+          }
+        } catch (e) {
+          lastErr = e;
+          break;
+        }
+      }
+      if (okThis && collected.size > 0) break;
+    }
+    if (collected.size === 0) throw lastErr || new Error("ดึงรายชื่อโมเดลไม่สำเร็จ");
+    models = [...collected.values()].slice(0, MAX_MODELS);
   }
 
   models.sort((a, b) => (a.isFree === b.isFree ? a.id.localeCompare(b.id) : a.isFree ? -1 : 1));
@@ -1581,13 +1812,18 @@ function sendJson(res, status, data) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-AetherDeck-Account, X-Extension-Version",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-AetherDeck-Account, X-AetherDeck-Mobile-Version, X-Extension-Version, ngrok-skip-browser-warning",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS"
   });
   res.end(JSON.stringify(data));
 }
 
 function isAuthorized(req) {
+  const mobileVer = String(req.headers["x-aetherdeck-mobile-version"] || "").trim();
+  if (mobileVer) {
+    lastMobileVersion = mobileVer.slice(0, 40);
+    lastMobileSeenAt = Date.now();
+  }
   const auth = String(req.headers.authorization || "");
   const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
   const isLocal = req.socket.remoteAddress === "127.0.0.1" || req.socket.remoteAddress === "::1" || req.socket.remoteAddress === "::ffff:127.0.0.1";

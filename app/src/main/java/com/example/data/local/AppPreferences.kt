@@ -99,6 +99,7 @@ data class OmniPrefs(
     val lastSyncAt: Long = 0L,
     val desktopInstalled: Boolean = false,
     val desktopBridgeUrl: String = "",
+    val chatMode: String = "cloud", // "cloud", "local", "pc"
     val authorizedFolderUri: String = "",
     val authorizedFolderName: String = "",
     val modelGroups: List<ModelGroup> = emptyList(),
@@ -129,6 +130,7 @@ class AppPreferences(private val context: Context) {
             lastSyncAt = p[KEY_LAST_SYNC] ?: 0L,
             desktopInstalled = p[KEY_DESKTOP_INSTALLED] ?: false,
             desktopBridgeUrl = p[KEY_DESKTOP_BRIDGE_URL] ?: "",
+            chatMode = p[KEY_CHAT_MODE] ?: "cloud",
             authorizedFolderUri = p[KEY_AUTH_FOLDER_URI] ?: "",
             authorizedFolderName = p[KEY_AUTH_FOLDER_NAME] ?: "",
             modelGroups = ModelGroup.decodeList(p[KEY_MODEL_GROUPS].orEmpty()),
@@ -173,6 +175,14 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setDesktopBridgeUrl(url: String) {
         dataStore.edit { it[KEY_DESKTOP_BRIDGE_URL] = url.trim() }
+    }
+
+    suspend fun setChatMode(mode: String) {
+        val clean = when (mode.lowercase()) {
+            "pc", "local", "cloud" -> mode.lowercase()
+            else -> "cloud"
+        }
+        dataStore.edit { it[KEY_CHAT_MODE] = clean }
     }
 
     suspend fun setAuthorizedFolder(uriString: String, displayName: String) {
@@ -244,6 +254,7 @@ class AppPreferences(private val context: Context) {
         private val KEY_LAST_SYNC = longPreferencesKey("last_sync_at")
         private val KEY_DESKTOP_INSTALLED = booleanPreferencesKey("desktop_installed")
         private val KEY_DESKTOP_BRIDGE_URL = stringPreferencesKey("desktop_bridge_url")
+        private val KEY_CHAT_MODE = stringPreferencesKey("chat_mode")
         private val KEY_AUTH_FOLDER_URI = stringPreferencesKey("authorized_folder_uri")
         private val KEY_AUTH_FOLDER_NAME = stringPreferencesKey("authorized_folder_name")
         private val KEY_MODEL_GROUPS = stringPreferencesKey("model_groups_json")

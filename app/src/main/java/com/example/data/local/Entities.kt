@@ -137,8 +137,8 @@ object OmniSeeds {
             name = "OpenRouter",
             providerType = "openrouter",
             baseUrl = "https://openrouter.ai/api/v1",
-            defaultModel = "openai/gpt-4o-mini",
-            availableModelsCsv = "openai/gpt-4o-mini,anthropic/claude-3.5-sonnet,deepseek/deepseek-r1,meta-llama/llama-3.3-70b-instruct",
+            defaultModel = "meta-llama/llama-3.3-70b-instruct:free",
+            availableModelsCsv = "meta-llama/llama-3.3-70b-instruct:free,deepseek/deepseek-r1-0528:free,qwen/qwen3-coder:free,google/gemini-2.0-flash-exp:free,openai/gpt-4o-mini,anthropic/claude-3.5-sonnet",
             requiresApiKey = true
         ),
         ProviderConfigEntity(
@@ -155,8 +155,8 @@ object OmniSeeds {
             name = "OpenCode Zen",
             providerType = "openai",
             baseUrl = "https://opencode.ai/zen/v1",
-            defaultModel = "deepseek-r1-0528",
-            availableModelsCsv = "deepseek-r1-0528,qwen3-coder,kimi-k2,grok-3",
+            defaultModel = "big-pickle",
+            availableModelsCsv = "big-pickle,gpt-5-nano,glm-4.7-free,minimax-m2.5-free,deepseek-r1-0528,qwen3-coder,kimi-k2,grok-3",
             requiresApiKey = true
         ),
         ProviderConfigEntity(

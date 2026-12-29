@@ -49,7 +49,9 @@
   const PROVIDER_DEFAULTS = {
     ollama: { baseUrl: "http://127.0.0.1:11434", model: "qwen2.5-coder:7b" },
     openrouter: { baseUrl: "https://openrouter.ai/api", model: "meta-llama/llama-3.3-70b-instruct:free" },
+    opencode: { baseUrl: "https://opencode.ai/zen/v1", model: "big-pickle" },
     gemini: { baseUrl: "https://generativelanguage.googleapis.com", model: "gemini-2.5-flash" },
+    antigravity: { baseUrl: "https://generativelanguage.googleapis.com", model: "gemini-2.5-flash" },
     openai: { baseUrl: "https://api.openai.com", model: "gpt-4o-mini" },
     groq: { baseUrl: "https://api.groq.com/openai", model: "llama-3.3-70b-versatile" },
     deepseek: { baseUrl: "https://api.deepseek.com", model: "deepseek-chat" },
@@ -641,7 +643,7 @@
     document.getElementById("settingDisplayName").value = state.status.displayName || "";
     document.getElementById("settingAccountEmail").value = state.status.accountEmail || "";
     document.getElementById("settingUpdateUrl").value = state.status.updateSourceUrl || "";
-    document.getElementById("desktopVersionBadge").textContent = `v${state.status.version || "1.0.1-bata"}`;
+    document.getElementById("desktopVersionBadge").textContent = `v${state.status.version || "1.0.2-bata"}`;
     document.getElementById("settingAiProvider").value = state.aiConfig.provider || "ollama";
     document.getElementById("settingAiModel").value = state.aiConfig.model || "";
     document.getElementById("settingAiBaseUrl").value = state.aiConfig.baseUrl || "";
@@ -654,6 +656,30 @@
     const lanWrap = document.getElementById("lanUrlsList");
     lanWrap.textContent = "";
     (state.status.lanUrls || []).forEach((u) => lanWrap.appendChild(el("code", "mono-item", u)));
+
+    const t = state.status.tunnel || {};
+    const liveUrlBox = document.getElementById("tunnelLiveUrlBox");
+    if (liveUrlBox) liveUrlBox.textContent = t.effectiveUrl || "-";
+    const remoteInput = document.getElementById("settingRemoteUrl");
+    if (remoteInput && document.activeElement !== remoteInput) remoteInput.value = t.savedUrl || "";
+    const tunnelStatusEl = document.getElementById("tunnelStatusText");
+    if (tunnelStatusEl) {
+      if (t.status === "running" && t.url) {
+        tunnelStatusEl.textContent = `Remote Tunnel เปิดอยู่ — นำ URL ด้านล่างไปวางในแอปมือถือได้เลย (ไม่ต้องอยู่ Wi-Fi เดียวกัน)`;
+      } else if (t.status === "starting") {
+        tunnelStatusEl.textContent = "กำลังเปิด Cloudflare Quick Tunnel...";
+      } else if (t.error) {
+        tunnelStatusEl.textContent = t.error;
+      } else {
+        tunnelStatusEl.textContent = "รองรับเชื่อมต่อข้ามเวอร์ชันจาก 4G/5G หรือเน็ตคนละวง (Cloudflare Quick Tunnel, Tailscale, ngrok)";
+      }
+    }
+    const mobileVerEl = document.getElementById("mobileVersionStatusText");
+    if (mobileVerEl) {
+      mobileVerEl.textContent = state.status.lastMobileVersion
+        ? `มือถือเชื่อมต่อล่าสุด: v${state.status.lastMobileVersion} (รองรับข้ามเวอร์ชัน)`
+        : "ยังไม่มีมือถือเชื่อมต่อ";
+    }
 
     const rootsWrap = document.getElementById("workspaceRootsList");
     rootsWrap.textContent = "";
@@ -1156,6 +1182,45 @@
       await bridge.pickFolder();
       await refreshStatus();
       fillSettingsFields();
+    });
+    document.getElementById("startTunnelBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("startTunnelBtn");
+      btn.disabled = true;
+      toast("กำลังเปิด Remote Tunnel (cloudflared)...");
+      try {
+        const res = await bridge.invoke("tunnel:start");
+        await refreshStatus();
+        fillSettingsFields();
+        if (res.ok && res.url) toast(`เปิด Remote Tunnel แล้ว: ${res.url}`);
+        else if (res.error) toast(res.error, true);
+      } catch (err) {
+        toast(err.message || "เปิด Remote Tunnel ไม่สำเร็จ", true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    document.getElementById("stopTunnelBtn").addEventListener("click", async () => {
+      try {
+        await bridge.invoke("tunnel:stop");
+        await refreshStatus();
+        fillSettingsFields();
+        toast("ปิด Remote Tunnel แล้ว");
+      } catch (err) { toast(err.message, true); }
+    });
+    document.getElementById("copyTunnelUrlBtn").addEventListener("click", async () => {
+      const url = (state.status.tunnel && state.status.tunnel.effectiveUrl) || "";
+      if (!url) return toast("ยังไม่มี Remote URL ให้คัดลอก", true);
+      try { await navigator.clipboard.writeText(url); toast("คัดลอก Remote URL แล้ว"); }
+      catch { toast("คัดลอกไม่สำเร็จ", true); }
+    });
+    document.getElementById("saveRemoteUrlBtn").addEventListener("click", async () => {
+      try {
+        const url = document.getElementById("settingRemoteUrl").value.trim();
+        await bridge.invoke("tunnel:saveUrl", { url });
+        await refreshStatus();
+        fillSettingsFields();
+        toast(url ? "บันทึก Remote URL แล้ว" : "ล้าง Remote URL แล้ว");
+      } catch (err) { toast(err.message, true); }
     });
   }
 

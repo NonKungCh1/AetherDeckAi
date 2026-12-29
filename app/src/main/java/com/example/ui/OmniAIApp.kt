@@ -567,7 +567,11 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         providerQuotas = providerQuotas,
                                         onRefreshProviderBalance = viewModel::refreshProviderBalance,
                                         onRefreshAllBalances = viewModel::refreshAllProviderBalances,
-                                        onOpenBillingUrl = viewModel::openExternalUrl
+                                        onOpenBillingUrl = viewModel::openExternalUrl,
+                                        desktopBridgeStatus = desktopBridgeStatus,
+                                        hasDesktopBridgeConfig = prefs.desktopBridgeUrl.isNotBlank() && viewModel.getDesktopBridgeToken().isNotBlank(),
+                                        onSetChatMode = viewModel::setChatMode,
+                                        onTestDesktopBridge = { viewModel.testDesktopBridge() }
                                     )
 
                                     OmniDestination.TOOLS -> ExtensionsScreen(

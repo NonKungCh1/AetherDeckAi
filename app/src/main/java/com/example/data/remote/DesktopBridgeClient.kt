@@ -33,19 +33,47 @@ data class SyncedProviderPayload(
 
 object DesktopBridgeClient {
     private const val DEFAULT_PORT = 4789
+    private const val MOBILE_VERSION = "2.3.2-bata"
+    private const val MAX_SYNC_MODELS = 1000
 
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
         .build()
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+
+    private fun Request.Builder.addBridgeHeaders(
+        base: String,
+        token: String,
+        accountEmail: String
+    ): Request.Builder {
+        addHeader("Authorization", "Bearer ${token.trim()}")
+        addHeader("X-AetherDeck-Mobile-Version", MOBILE_VERSION)
+        if (accountEmail.isNotBlank()) {
+            addHeader("X-AetherDeck-Account", accountEmail.trim())
+        }
+        if (base.contains("ngrok", ignoreCase = true)) {
+            addHeader("ngrok-skip-browser-warning", "true")
+        }
+        return this
+    }
+
+    fun isRemoteHttpsUrl(raw: String): Boolean = normalizeUrl(raw).startsWith("https://", ignoreCase = true)
 
     fun normalizeUrl(raw: String): String {
         var clean = raw.trim()
         if (clean.isBlank()) return ""
         if (!clean.startsWith("http://", true) && !clean.startsWith("https://", true)) {
-            clean = "http://$clean"
+            clean = if (clean.contains(".trycloudflare.com", true) ||
+                clean.contains(".ts.net", true) ||
+                clean.contains(".ngrok", true)
+            ) {
+                "https://$clean"
+            } else {
+                "http://$clean"
+            }
         }
         return runCatching {
             val uri = URI(clean)
@@ -74,10 +102,7 @@ object DesktopBridgeClient {
         runCatching {
             val req = Request.Builder()
                 .url("$base/api/status")
-                .addHeader("Authorization", "Bearer ${token.trim()}")
-                .apply {
-                    if (accountEmail.isNotBlank()) addHeader("X-AetherDeck-Account", accountEmail.trim())
-                }
+                .addBridgeHeaders(base, token, accountEmail)
                 .get()
                 .build()
             httpClient.newCall(req).execute().use { resp ->
@@ -90,7 +115,7 @@ object DesktopBridgeClient {
                 val json = JSONObject(raw)
                 DesktopHealthStatus(
                     ok = json.optBoolean("ok", true),
-                    version = json.optString("version", "1.0.1-bata"),
+                    version = json.optString("version", "unknown"),
                     accountEmail = json.optString("accountEmail", ""),
                     extensionConnected = json.optBoolean("extensionConnected", false),
                     platform = json.optString("platform", "")
@@ -98,9 +123,14 @@ object DesktopBridgeClient {
             }
         }.getOrElse { e ->
             val msg = e.localizedMessage ?: "เชื่อมต่อไม่สำเร็จ"
+            val isRemote = base.startsWith("https://", ignoreCase = true)
             val friendly = when {
-                msg.contains("failed to connect", true) || msg.contains("timeout", true) || msg.contains("refused", true) ->
-                    "ต่อไม่ถึง $base — ตรวจว่าเปิดโปรแกรมคอมแล้ว, มือถืออยู่ Wi-Fi เดียวกัน, และเปิดพอร์ต 4789 ใน Windows Firewall"
+                msg.contains("failed to connect", true) || msg.contains("timeout", true) || msg.contains("refused", true) || msg.contains("Unable to resolve host", true) ->
+                    if (isRemote) {
+                        "ต่อไม่ถึง Remote Tunnel $base — ตรวจว่าเปิดโปรแกรมคอมและเปิด Remote Tunnel (Cloudflare/Tailscale/ngrok) อยู่"
+                    } else {
+                        "ต่อไม่ถึง $base — ตรวจว่าเปิดโปรแกรมคอมแล้ว, มือถืออยู่ Wi-Fi เดียวกัน, หรือใช้ Remote Tunnel HTTPS หากอยู่คนละเน็ต"
+                    }
                 else -> msg
             }
             DesktopHealthStatus(false, "", "", false, "", friendly)
@@ -128,23 +158,21 @@ object DesktopBridgeClient {
                     .put("providerType", p.providerType)
                     .put("baseUrl", p.baseUrl)
                     .put("defaultModel", p.defaultModel)
-                    .put("models", JSONArray(p.models.distinct().take(250)))
+                    .put("models", JSONArray(p.models.distinct().take(MAX_SYNC_MODELS)))
                 if (!p.apiKey.isNullOrBlank()) {
                     obj.put("apiKey", p.apiKey.trim())
                 }
                 provArray.put(obj)
             }
             val payload = JSONObject()
+                .put("mobileVersion", MOBILE_VERSION)
                 .put("activeProviderId", activeProviderId)
                 .put("activeModelId", activeModelId)
                 .put("providers", provArray)
 
             val req = Request.Builder()
                 .url("$base/api/sync/ai")
-                .addHeader("Authorization", "Bearer ${token.trim()}")
-                .apply {
-                    if (accountEmail.isNotBlank()) addHeader("X-AetherDeck-Account", accountEmail.trim())
-                }
+                .addBridgeHeaders(base, token, accountEmail)
                 .post(payload.toString().toRequestBody(jsonMedia))
                 .build()
 
@@ -206,10 +234,7 @@ object DesktopBridgeClient {
                 }
                 else -> error("Unknown desktop action: $action")
             }
-            reqBuilder.addHeader("Authorization", "Bearer ${token.trim()}")
-            if (accountEmail.isNotBlank()) {
-                reqBuilder.addHeader("X-AetherDeck-Account", accountEmail.trim())
-            }
+            reqBuilder.addBridgeHeaders(base, token, accountEmail)
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {

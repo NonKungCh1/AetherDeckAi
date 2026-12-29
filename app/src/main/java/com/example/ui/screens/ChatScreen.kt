@@ -55,6 +55,7 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -117,6 +118,8 @@ import com.example.data.local.ModelGroupMember
 import com.example.data.local.OmniPrefs
 import com.example.data.local.ProviderConfigEntity
 import com.example.data.local.SkillEntity
+import com.example.data.remote.AiClient
+import com.example.data.remote.DesktopHealthStatus
 import com.example.data.remote.McpClient
 import com.example.data.remote.ProviderQuotaState
 import com.example.i18n.LocalAppLanguage
@@ -171,7 +174,11 @@ fun ChatScreen(
     providerQuotas: Map<String, ProviderQuotaState> = emptyMap(),
     onRefreshProviderBalance: (ProviderConfigEntity) -> Unit = {},
     onRefreshAllBalances: () -> Unit = {},
-    onOpenBillingUrl: (String) -> Unit = {}
+    onOpenBillingUrl: (String) -> Unit = {},
+    desktopBridgeStatus: DesktopHealthStatus? = null,
+    hasDesktopBridgeConfig: Boolean = false,
+    onSetChatMode: (String) -> Unit = {},
+    onTestDesktopBridge: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val isThai = LocalAppLanguage.current.name == "TH"
@@ -482,12 +489,18 @@ fun ChatScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Pill 1: Cloud / Local Ollama / Remote mode
+                    val isPcConnected = desktopBridgeStatus?.ok == true
+                    val isPcModeActive = prefs.chatMode == "pc" && (isPcConnected || hasDesktopBridgeConfig)
+
+                    // Pill 1: Cloud / Local Ollama mode
                     Box {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = pillBg,
-                            border = BorderStroke(1.dp, cardBorder),
+                            color = if (isPcModeActive) pillBg else pillBg,
+                            border = BorderStroke(
+                                1.dp,
+                                if (!isPcModeActive && isOnline) SkyCyan.copy(alpha = 0.45f) else cardBorder
+                            ),
                             modifier = Modifier
                                 .clickable { showModeMenu = true }
                                 .testTag("chat_mode_pill")
@@ -526,6 +539,7 @@ fun ChatScreen(
                                 leadingIcon = { Icon(Icons.Outlined.Cloud, null) },
                                 onClick = {
                                     showModeMenu = false
+                                    onSetChatMode("cloud")
                                     providers.firstOrNull { it.requiresApiKey }?.let {
                                         onSelectModel(it.id, it.defaultModel)
                                     }
@@ -536,11 +550,34 @@ fun ChatScreen(
                                 leadingIcon = { Icon(Icons.Outlined.Computer, null) },
                                 onClick = {
                                     showModeMenu = false
+                                    onSetChatMode("local")
                                     providers.firstOrNull { it.providerType == "ollama" }?.let {
                                         onSelectModel(it.id, it.defaultModel)
                                     }
                                 }
                             )
+                            if (hasDesktopBridgeConfig || isPcConnected) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (isPcConnected) "${strings.modePc} (v${desktopBridgeStatus?.version ?: ""})"
+                                            else "${strings.modePc} (${strings.modePcOffline})"
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Outlined.Laptop,
+                                            null,
+                                            tint = if (isPcConnected) TerminalEmerald else AmberWarning
+                                        )
+                                    },
+                                    onClick = {
+                                        showModeMenu = false
+                                        onSetChatMode("pc")
+                                        if (!isPcConnected) onTestDesktopBridge()
+                                    }
+                                )
+                            }
                             HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text(strings.navLinux) },
@@ -550,6 +587,54 @@ fun ChatScreen(
                                     onOpenLinux()
                                 }
                             )
+                        }
+                    }
+
+                    // Pill 1.5: Dedicated PC Mode toggle right beside Cloud
+                    if (isPcConnected || hasDesktopBridgeConfig) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isPcModeActive) TerminalEmerald.copy(alpha = 0.16f) else pillBg,
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    isPcModeActive && isPcConnected -> TerminalEmerald.copy(alpha = 0.7f)
+                                    isPcConnected -> TerminalEmerald.copy(alpha = 0.35f)
+                                    else -> AmberWarning.copy(alpha = 0.45f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .clickable {
+                                    if (isPcModeActive) {
+                                        onSetChatMode("cloud")
+                                    } else {
+                                        onSetChatMode("pc")
+                                        if (!isPcConnected) {
+                                            onTestDesktopBridge()
+                                        }
+                                    }
+                                }
+                                .testTag("chat_mode_pc_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isPcConnected) TerminalEmerald else AmberWarning)
+                                )
+                                Text(
+                                    text = strings.modePc,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (isPcModeActive) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (isPcModeActive) TerminalEmerald else primaryText
+                                )
+                            }
                         }
                     }
 
@@ -1203,6 +1288,7 @@ private fun ModelPickerBottomSheet(
     val strings = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
+    var freeOnly by remember { mutableStateOf(false) }
     var showGroupEditor by remember { mutableStateOf(false) }
     var editingGroup by remember { mutableStateOf<ModelGroup?>(null) }
 
@@ -1210,11 +1296,30 @@ private fun ModelPickerBottomSheet(
     val cardBorder = if (isDark) Color(0xFF253245) else Color(0xFFD5DFEB)
     val mutedText = if (isDark) Color(0xFF8C97A8) else Color(0xFF64748B)
 
-    val filteredReady = remember(readyProviders, query) {
+    val totalModelsCount = remember(readyProviders) {
+        readyProviders.sumOf { it.models.size }
+    }
+    val totalFreeCount = remember(readyProviders) {
+        readyProviders.sumOf { p ->
+            p.models.count { m -> AiClient.isFreeModel(p.providerType, p.baseUrl, m) }
+        }
+    }
+
+    val filteredReady = remember(readyProviders, query, freeOnly) {
         val q = query.trim()
-        if (q.isEmpty()) readyProviders
-        else readyProviders.mapNotNull { p ->
-            val matchedModels = p.models.filter { it.contains(q, true) || p.name.contains(q, true) }
+        readyProviders.mapNotNull { p ->
+            val matchedModels = p.models
+                .filter { m ->
+                    val okQuery = q.isEmpty() || m.contains(q, true) || p.name.contains(q, true)
+                    val okFree = !freeOnly || AiClient.isFreeModel(p.providerType, p.baseUrl, m)
+                    okQuery && okFree
+                }
+                .sortedWith(
+                    compareBy<String>(
+                        { if (AiClient.isFreeModel(p.providerType, p.baseUrl, it)) 0 else 1 },
+                        { it.lowercase() }
+                    )
+                )
             if (matchedModels.isEmpty()) null else p.copy(availableModelsCsv = matchedModels.joinToString(","))
         }
     }
@@ -1280,11 +1385,11 @@ private fun ModelPickerBottomSheet(
                 }
             }
 
-            // Search Bar for live model lists
+            // Search Bar + FREE filter chip
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text(strings.selectModel, style = MaterialTheme.typography.bodySmall) },
+                placeholder = { Text("${strings.selectModel} ($totalModelsCount)", style = MaterialTheme.typography.bodySmall) },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
@@ -1292,6 +1397,27 @@ private fun ModelPickerBottomSheet(
                     .fillMaxWidth()
                     .testTag("model_sheet_search_input")
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = !freeOnly,
+                    onClick = { freeOnly = false },
+                    label = { Text("ทั้งหมด ($totalModelsCount)", maxLines = 1) },
+                    modifier = Modifier.testTag("model_sheet_filter_all")
+                )
+                FilterChip(
+                    selected = freeOnly,
+                    onClick = { freeOnly = !freeOnly },
+                    label = { Text("FREE ($totalFreeCount)", maxLines = 1) },
+                    leadingIcon = if (freeOnly) {
+                        { Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp), tint = TerminalEmerald) }
+                    } else null,
+                    modifier = Modifier.testTag("model_sheet_filter_free")
+                )
+            }
 
             LazyColumn(
                 modifier = Modifier
@@ -1456,8 +1582,13 @@ private fun ModelPickerBottomSheet(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                            val pFreeCount = provider.models.count { m -> AiClient.isFreeModel(provider.providerType, provider.baseUrl, m) }
                                             Text(
-                                                text = if (provider.providerType == "ollama") strings.providerReadyOffline else strings.providerKeySaved,
+                                                text = buildString {
+                                                    append(if (provider.providerType == "ollama") strings.providerReadyOffline else strings.providerKeySaved)
+                                                    append(" • ${provider.models.size} โมเดล")
+                                                    if (pFreeCount > 0) append(" • ฟรี $pFreeCount")
+                                                },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = TerminalEmerald
                                             )
@@ -1485,6 +1616,7 @@ private fun ModelPickerBottomSheet(
 
                                 provider.models.forEach { model ->
                                     val isSelected = provider.id == selectedProviderId && model == selectedModelId
+                                    val isFree = AiClient.isFreeModel(provider.providerType, provider.baseUrl, model)
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
                                         color = if (isSelected) SkyCyan.copy(alpha = 0.14f) else Color.Transparent,
@@ -1499,7 +1631,7 @@ private fun ModelPickerBottomSheet(
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 12.dp, vertical = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Text(
                                                 text = model,
@@ -1512,6 +1644,23 @@ private fun ModelPickerBottomSheet(
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f)
                                             )
+                                            if (isFree) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = TerminalEmerald.copy(alpha = 0.16f),
+                                                    border = BorderStroke(1.dp, TerminalEmerald.copy(alpha = 0.45f))
+                                                ) {
+                                                    Text(
+                                                        text = "FREE",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        ),
+                                                        color = TerminalEmerald,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                             if (isSelected) {
                                                 Icon(
                                                     Icons.Outlined.CheckCircle,

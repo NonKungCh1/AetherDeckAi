@@ -99,6 +99,7 @@ import com.example.data.sync.onGoogleSignInClicked
 import com.example.data.sync.performSignOut
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
+import com.example.data.remote.AiClient
 import com.example.data.remote.AppReleaseInfo
 import com.example.ui.components.AppUpdateSettingsCard
 import com.example.ui.components.OmniLogoAvatar
@@ -496,7 +497,11 @@ fun SettingsScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "PC Companion (v1.0.1-bata)",
+                                text = if (desktopBridgeStatus?.ok == true) {
+                                    "PC Companion (v${desktopBridgeStatus.version})"
+                                } else {
+                                    "PC Companion (รองรับทุกเวอร์ชัน)"
+                                },
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 modifier = Modifier.weight(1f)
                             )
@@ -510,14 +515,14 @@ fun SettingsScreen(
                             )
                         }
                         Text(
-                            text = "ใช้บัญชีเดียวกันเพื่อค้นหาไฟล์ในคอม เปิดโปรแกรม เขียนโค้ด และควบคุมเว็บผ่านส่วนเสริม Chrome/Edge",
+                            text = "เชื่อมได้ทั้ง Wi-Fi เดียวกัน (LAN :4789) และคนละเน็ต (Remote HTTPS Tunnel เช่น Cloudflare / Tailscale / ngrok) — รองรับข้ามเวอร์ชันมือถือกับคอมอัตโนมัติ",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         OutlinedTextField(
                             value = pcUrl,
                             onValueChange = { pcUrl = it },
-                            label = { Text("URL ของคอม (เช่น http://192.168.1.10:4789)") },
+                            label = { Text("URL ของคอม (LAN หรือ https://xxx.trycloudflare.com)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("pc_bridge_url_input")
                         )
@@ -1244,11 +1249,9 @@ internal fun ProviderEditorDialog(
 
                         var modelSearch by remember { mutableStateOf("") }
                         var freeOnly by remember { mutableStateOf(false) }
-                        val filteredModels = remember(availableModels, modelSearch, freeOnly, type) {
+                        val filteredModels = remember(availableModels, modelSearch, freeOnly, type, baseUrl) {
                             availableModels.filter { m ->
-                                val isFree = m.contains(":free", true) ||
-                                    type == "ollama" ||
-                                    (type == "gemini" && (m.contains("flash", true) || m.startsWith("gemma", true)))
+                                val isFree = AiClient.isFreeModel(type, baseUrl, m)
                                 val okFree = !freeOnly || isFree
                                 val okQuery = modelSearch.isBlank() || m.contains(modelSearch.trim(), ignoreCase = true)
                                 okFree && okQuery
@@ -1285,10 +1288,8 @@ internal fun ProviderEditorDialog(
                                     onClick = { showModelDropdown = false }
                                 )
                             } else {
-                                filteredModels.take(80).forEach { m ->
-                                    val isFreeBadge = m.contains(":free", true) ||
-                                        type == "ollama" ||
-                                        (type == "gemini" && (m.contains("flash", true) || m.startsWith("gemma", true)))
+                                filteredModels.take(500).forEach { m ->
+                                    val isFreeBadge = AiClient.isFreeModel(type, baseUrl, m)
                                     DropdownMenuItem(
                                         text = {
                                             Text(

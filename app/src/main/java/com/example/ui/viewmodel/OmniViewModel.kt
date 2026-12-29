@@ -148,7 +148,16 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 testDesktopBridge(cleanUrl, token.ifBlank { getDesktopBridgeToken() })
             } else {
                 _desktopBridgeStatus.value = null
+                if (prefs.value.chatMode == "pc") {
+                    container.preferences.setChatMode("cloud")
+                }
             }
+        }
+    }
+
+    fun setChatMode(mode: String) {
+        viewModelScope.launch {
+            container.preferences.setChatMode(mode)
         }
     }
 
@@ -1248,8 +1257,13 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             }
             if (prefs.value.desktopBridgeUrl.isNotBlank() && getDesktopBridgeToken().isNotBlank()) {
                 val extReady = _desktopBridgeStatus.value?.extensionConnected == true
-                appendLine("\n### Connected PC Companion (AetherDeckAi Desktop 1.0.1-bata)")
-                appendLine("You can control the user's paired computer (same account). Browser Extension connected: $extReady.")
+                val pcVer = _desktopBridgeStatus.value?.version?.takeIf { it.isNotBlank() } ?: "Desktop"
+                val pcModeActive = prefs.value.chatMode == "pc"
+                appendLine("\n### Connected PC Companion (AetherDeckAi $pcVer)")
+                if (pcModeActive) {
+                    appendLine("IMPORTANT: The user explicitly selected **PC Mode**. Treat their request as a command for their paired computer whenever relevant (files, apps, terminal/URL, browser) and emit ```desktop_call``` immediately to perform the action.")
+                }
+                appendLine("You can control the user's paired computer (cross-version compatible, LAN or remote HTTPS tunnel). Browser Extension connected: $extReady.")
                 appendLine("To execute an action on the user's PC, emit ONE fenced block:")
                 appendLine("```desktop_call")
                 appendLine("{\"action\":\"search_files|read_file|write_file|open_url|open_app|browser\",\"arguments\":{}}")
@@ -1360,7 +1374,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                             provider.copy(
                                 baseUrl = cleanBase,
                                 defaultModel = bestDefault,
-                                availableModelsCsv = liveModels.take(250).joinToString(",")
+                                availableModelsCsv = liveModels.take(com.example.data.remote.AiClient.MAX_FETCHED_MODELS).joinToString(",")
                             )
                         )
                         val p = prefs.value

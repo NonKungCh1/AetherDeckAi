@@ -377,7 +377,9 @@
               <select id="settingAiProvider">
                 <option value="ollama">Ollama (Local · Free)</option>
                 <option value="openrouter">OpenRouter (มีโมเดลฟรี)</option>
+                <option value="opencode">OpenCode Zen (148+ โมเดล · มีฟรี)</option>
                 <option value="gemini">Google Gemini</option>
+                <option value="antigravity">Google Antigravity</option>
                 <option value="openai">OpenAI</option>
                 <option value="groq">Groq (เร็ว · มี Free Tier)</option>
                 <option value="deepseek">DeepSeek</option>
@@ -424,8 +426,30 @@
             <code class="mono-box" id="pairingTokenBox">-</code>
           </div>
           <div class="sync-block mt-12">
-            <h4>LAN API Bridge URLs (Headless JSON · Port 4789)</h4>
+            <h4>LAN API Bridge URLs (Wi-Fi เดียวกัน · Port 4789)</h4>
             <div class="mono-list" id="lanUrlsList"></div>
+          </div>
+          <div class="sync-block mt-12">
+            <div class="card-head">
+              <h4>Remote Tunnel (นอกวง Wi-Fi / คนละเน็ต)</h4>
+              <div class="btn-row">
+                <button class="btn-secondary sm" id="startTunnelBtn" type="button">เปิด Tunnel (cloudflared)</button>
+                <button class="btn-ghost sm" id="stopTunnelBtn" type="button">ปิด</button>
+              </div>
+            </div>
+            <p class="muted small" id="tunnelStatusText">รองรับเชื่อมต่อข้ามเวอร์ชันจาก 4G/5G หรือเน็ตคนละวง (Cloudflare Quick Tunnel, Tailscale, ngrok)</p>
+            <div class="btn-row mt-8">
+              <code class="mono-box" id="tunnelLiveUrlBox">-</code>
+              <button class="btn-secondary sm" id="copyTunnelUrlBtn" type="button">คัดลอก URL</button>
+            </div>
+            <label class="field mt-12">
+              <span>หรือวาง Remote HTTPS URL เอง (Tailscale / ngrok / Cloudflare)</span>
+              <input id="settingRemoteUrl" type="url" placeholder="https://your-pc.trycloudflare.com" autocomplete="off" />
+            </label>
+            <div class="form-actions mt-8">
+              <button class="btn-secondary sm" id="saveRemoteUrlBtn" type="button">บันทึก Remote URL</button>
+            </div>
+            <p class="muted small mt-8" id="mobileVersionStatusText">ยังไม่มีมือถือเชื่อมต่อ</p>
           </div>
           <div class="sync-block mt-12">
             <div class="card-head">

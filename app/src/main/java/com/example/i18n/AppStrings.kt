@@ -230,6 +230,9 @@ interface OmniStrings {
     val describeTaskHint: String
     val modeCloud: String
     val modeLocal: String
+    val modePc: String
+    val modePcConnected: String
+    val modePcOffline: String
     val noContextPill: String
     val openMenu: String
     val pinnedChats: String
@@ -565,6 +568,9 @@ object ThaiStrings : OmniStrings {
     override val describeTaskHint = "อธิบายงานที่ต้องการ หรือถามคำถาม..."
     override val modeCloud = "Cloud"
     override val modeLocal = "Local"
+    override val modePc = "PC"
+    override val modePcConnected = "PC พร้อม"
+    override val modePcOffline = "PC ยังไม่เชื่อม"
     override val noContextPill = "ยังไม่เลือกสกิล"
     override val openMenu = "เปิดเมนูแชท"
     override val pinnedChats = "ปักหมุดแล้ว"
@@ -893,6 +899,9 @@ object EnglishStrings : OmniStrings {
     override val describeTaskHint = "Describe a task or ask a question"
     override val modeCloud = "Cloud"
     override val modeLocal = "Local"
+    override val modePc = "PC"
+    override val modePcConnected = "PC Ready"
+    override val modePcOffline = "PC Offline"
     override val noContextPill = "No skills"
     override val openMenu = "Open chat menu"
     override val pinnedChats = "Pinned"

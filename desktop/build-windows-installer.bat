@@ -30,7 +30,7 @@ if errorlevel 1 (
   set EXTRA_BUILDER_ARGS=-c.win.signAndEditExecutable=false
 )
 
-echo [2/2] Building 6-page Setup Installer: AetherDeckAi-Desktop-Setup-1.0.1-bata.exe ...
+echo [2/2] Building 6-page Setup Installer: AetherDeckAi-Desktop-Setup-1.0.2-bata.exe ...
 call npx electron-builder --win nsis --x64 --publish never %EXTRA_BUILDER_ARGS%
 if errorlevel 1 (
   echo [ERROR] Setup Installer build failed. See the error output above.
@@ -40,9 +40,9 @@ if errorlevel 1 (
 
 echo.
 echo [DONE] Your 6-page Setup Installer is ready at:
-echo %~dp0..\release\AetherDeckAi-Desktop-Setup-1.0.1-bata.exe
+echo %~dp0..\release\AetherDeckAi-Desktop-Setup-1.0.2-bata.exe
 echo.
-echo Run AetherDeckAi-Desktop-Setup-1.0.1-bata.exe to see all 6 pages:
+echo Run AetherDeckAi-Desktop-Setup-1.0.2-bata.exe to see all 6 pages:
 echo   1. Select Language (Thai / English)
 echo   2. Choose Install Folder
 echo   3. Permission / Consent Checkbox

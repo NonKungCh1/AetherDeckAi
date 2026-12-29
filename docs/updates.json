@@ -2,17 +2,17 @@
   "appName": "AetherDeckAi",
   "updatedAt": "2026-12-29",
   "android": {
-    "version": "2.3.1-bata",
-    "downloadUrl": "./downloads/AetherDeckAi-2.3.1-bata.apk",
+    "version": "2.3.2-bata",
+    "downloadUrl": "./downloads/AetherDeckAi-2.3.2-bata.apk",
     "pageUrl": "./",
-    "notes": "AetherDeckAi 2.3.1-bata for Android: Free models & full API Key model discovery, fixed PC bridge sync (port 4789 + desktop_call parser + AI model push), and crisp vector icons for all MCP presets.",
-    "sizeBytes": 32743502
+    "notes": "AetherDeckAi 2.3.2-bata for Android: Pulls ALL models (up to 1000, paginated) including OpenCode 148+, adds FREE filter & badges inside the Chat model picker, adds PC Mode pill next to Cloud, cross-version PC pairing, and remote HTTPS tunnel support (Cloudflare/Tailscale/ngrok).",
+    "sizeBytes": 31858808
   },
   "windows": {
-    "version": "1.0.1-bata",
-    "downloadUrl": "./downloads/AetherDeckAi-Desktop-1.0.1-bata.zip",
+    "version": "1.0.2-bata",
+    "downloadUrl": "./downloads/AetherDeckAi-Desktop-1.0.2-bata.zip",
     "pageUrl": "./",
-    "notes": "AetherDeckAi Desktop 1.0.1-bata: Fixed 6-page Setup Installer (NSIS default + always show Language page) and added Google Sign-In (OAuth 2.0 + PKCE via system browser).",
-    "sizeBytes": 871998
+    "notes": "AetherDeckAi Desktop 1.0.2-bata: OpenCode Zen & Antigravity providers, paginated full model discovery (up to 1000 models + FREE detection), cross-version mobile pairing, and Remote Tunnel (cloudflared / Tailscale / ngrok) for connecting from outside LAN.",
+    "sizeBytes": 875379
   }
 }

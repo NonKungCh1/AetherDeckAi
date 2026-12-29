@@ -171,49 +171,61 @@ class AiClient {
             return@withContext Result.failure(IllegalArgumentException("URL must start with http:// or https://"))
         }
         try {
-            val req = Request.Builder()
-                .url("$base/models?pageSize=100")
-                .apply { if (cleanKey.isNotBlank()) addHeader("x-goog-api-key", cleanKey) }
-                .get()
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    return@withContext Result.failure(RuntimeException("HTTP ${resp.code}: ${parseError(raw, resp.message)}"))
+            val excluded = listOf("embedding", "embed-", "imagen", "veo-", "tts", "aqa", "whisper", "sora")
+            val names = mutableListOf<String>()
+            var pageToken: String? = null
+            var pages = 0
+            while (pages < 12) {
+                pages++
+                val tokenParam = if (!pageToken.isNullOrBlank()) "&pageToken=${java.net.URLEncoder.encode(pageToken, "UTF-8")}" else ""
+                val req = Request.Builder()
+                    .url("$base/models?pageSize=200$tokenParam")
+                    .apply { if (cleanKey.isNotBlank()) addHeader("x-goog-api-key", cleanKey) }
+                    .get()
+                    .build()
+                val rawBody = httpClient.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        return@withContext Result.failure(RuntimeException("HTTP ${resp.code}: ${parseError(raw, resp.message)}"))
+                    }
+                    raw
                 }
-                val arr = JSONObject(raw).optJSONArray("models") ?: JSONArray()
-                val excluded = listOf("embedding", "imagen", "veo", "tts", "aqa", "audio", "live", "whisper")
-                val names = mutableListOf<String>()
+                val root = JSONObject(rawBody)
+                val arr = root.optJSONArray("models") ?: JSONArray()
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
-                    var supportsGenerate = false
-                    for (m in 0 until methods.length()) {
-                        if (methods.optString(m) == "generateContent") {
-                            supportsGenerate = true
-                            break
+                    val methods = obj.optJSONArray("supportedGenerationMethods")
+                    if (methods != null && methods.length() > 0) {
+                        var supportsGenerate = false
+                        for (m in 0 until methods.length()) {
+                            if (methods.optString(m) == "generateContent") {
+                                supportsGenerate = true
+                                break
+                            }
                         }
+                        if (!supportsGenerate) continue
                     }
-                    if (!supportsGenerate) continue
                     val id = obj.optString("name").removePrefix("models/").trim()
                     if (id.isBlank() || excluded.any { id.contains(it, ignoreCase = true) }) continue
                     names.add(id)
                 }
-                val prioritized = names.distinct().sortedBy { id ->
-                    when {
-                        id == "gemini-flash-latest" -> 0
-                        id == "gemini-2.5-flash" -> 1
-                        id.contains("flash-lite") -> 2
-                        id.contains("flash") && !id.contains("preview") && !id.contains("exp") -> 3
-                        id.contains("flash") -> 4
-                        id == "gemini-pro-latest" -> 5
-                        id.contains("pro") && !id.contains("preview") -> 6
-                        id.startsWith("gemma") -> 7
-                        else -> 8
-                    }
-                }
-                Result.success(prioritized.take(150))
+                pageToken = root.optString("nextPageToken").takeIf { it.isNotBlank() }
+                if (pageToken == null) break
             }
+            val prioritized = names.distinct().sortedBy { id ->
+                when {
+                    id == "gemini-flash-latest" -> 0
+                    id == "gemini-2.5-flash" -> 1
+                    id.contains("flash-lite") -> 2
+                    id.contains("flash") && !id.contains("preview") && !id.contains("exp") -> 3
+                    id.contains("flash") -> 4
+                    id.startsWith("gemma") -> 5
+                    id == "gemini-pro-latest" -> 6
+                    id.contains("pro") && !id.contains("preview") -> 7
+                    else -> 8
+                }
+            }
+            Result.success(prioritized.take(MAX_FETCHED_MODELS))
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -228,73 +240,126 @@ class AiClient {
             "gemini" -> fetchGeminiModels(baseUrl, apiKey)
             "ollama" -> fetchOllamaModels(baseUrl)
             "anthropic" -> fetchAnthropicModels(baseUrl, apiKey)
-            else -> fetchOpenAiCompatibleModels(baseUrl, apiKey)
+            else -> fetchOpenAiCompatibleModels(baseUrl, apiKey, providerType)
         }
     }
 
-    suspend fun fetchOpenAiCompatibleModels(baseUrl: String, apiKey: String): Result<List<String>> = withContext(Dispatchers.IO) {
+    suspend fun fetchOpenAiCompatibleModels(
+        baseUrl: String,
+        apiKey: String,
+        providerType: String = "openai"
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
         val rawBase = baseUrl.trim().trimEnd('/')
         if (!rawBase.startsWith("http://") && !rawBase.startsWith("https://")) {
             return@withContext Result.failure(IllegalArgumentException("URL must start with http:// or https://"))
         }
         val cleanKey = apiKey.trim()
+        val isOpenCode = rawBase.contains("opencode.ai", ignoreCase = true)
         val candidates = buildList {
             add("$rawBase/models")
             if (!rawBase.endsWith("/v1")) add("$rawBase/v1/models")
             if (rawBase.endsWith("/v1")) add(rawBase.removeSuffix("/v1") + "/models")
+            if (isOpenCode) {
+                add("https://opencode.ai/zen/v1/models")
+                add("https://opencode.ai/api/v1/models")
+                add("https://opencode.ai/models")
+            }
         }.distinct()
 
         var lastError: Exception? = null
-        for (url in candidates) {
+        val excluded = listOf("embedding", "embed-", "whisper", "tts-", "-tts", "dall-e", "moderation", "imagen", "veo-", "sora")
+
+        for (baseEndpoint in candidates) {
             try {
-                val req = Request.Builder()
-                    .url(url)
-                    .apply { if (cleanKey.isNotBlank()) addHeader("Authorization", "Bearer $cleanKey") }
-                    .get()
-                    .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    val raw = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) {
-                        lastError = RuntimeException("HTTP ${resp.code}: ${parseError(raw, resp.message)}")
-                        if (resp.code == 404) return@use
-                        return@withContext Result.failure(lastError!!)
+                val freeIds = mutableSetOf<String>()
+                val names = mutableListOf<String>()
+                var cursor: String? = null
+                var pages = 0
+                var succeeded = false
+
+                while (pages < 10) {
+                    pages++
+                    val url = if (!cursor.isNullOrBlank()) {
+                        val sep = if (baseEndpoint.contains("?")) "&" else "?"
+                        "$baseEndpoint${sep}after_id=${java.net.URLEncoder.encode(cursor, "UTF-8")}&limit=1000"
+                    } else {
+                        baseEndpoint
                     }
-                    val arr = JSONObject(raw).optJSONArray("data") ?: JSONArray()
-                    val excluded = listOf("embedding", "whisper", "tts", "dall-e", "moderation", "audio", "realtime", "sora", "babbage", "davinci")
-                    val freeIds = mutableSetOf<String>()
-                    val names = mutableListOf<String>()
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val id = obj.optString("id").trim()
-                        if (id.isBlank()) continue
-                        if (excluded.any { id.contains(it, ignoreCase = true) }) continue
-                        val pricing = obj.optJSONObject("pricing")
-                        val promptPrice = pricing?.optString("prompt")?.toDoubleOrNull()
-                        val compPrice = pricing?.optString("completion")?.toDoubleOrNull()
-                        if (id.endsWith(":free", ignoreCase = true) || (promptPrice == 0.0 && compPrice == 0.0)) {
+                    val req = Request.Builder()
+                        .url(url)
+                        .apply {
+                            if (cleanKey.isNotBlank()) addHeader("Authorization", "Bearer $cleanKey")
+                            addHeader("Accept", "application/json")
+                        }
+                        .get()
+                        .build()
+
+                    val pageRaw = httpClient.newCall(req).execute().use { resp ->
+                        val raw = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            lastError = RuntimeException("HTTP ${resp.code}: ${parseError(raw, resp.message)}")
+                            if (resp.code == 404 || resp.code == 405) return@use null
+                            if (pages == 1 && !succeeded) {
+                                return@withContext Result.failure(lastError!!)
+                            }
+                            return@use null
+                        }
+                        raw
+                    } ?: break
+
+                    succeeded = true
+                    val extracted = extractModelEntries(pageRaw)
+                    if (extracted.isEmpty() && pages == 1) {
+                        // Try next candidate URL in case endpoint returned unexpected payload
+                        succeeded = false
+                        break
+                    }
+                    val beforeCount = names.size
+                    extracted.forEach { entry ->
+                        val id = entry.id
+                        if (id.isBlank()) return@forEach
+                        if (excluded.any { id.contains(it, ignoreCase = true) }) return@forEach
+                        if (isFreeModel(providerType, rawBase, id, entry.pricing, entry.cost, entry.explicitFree)) {
                             freeIds.add(id)
                         }
                         names.add(id)
                     }
+
+                    val rootObj = runCatching { JSONObject(pageRaw.trim()) }.getOrNull()
+                    val hasMore = rootObj?.optBoolean("has_more", false) == true
+                    val nextCursor = rootObj?.let { r ->
+                        r.optString("last_id").takeIf { it.isNotBlank() }
+                            ?: r.optString("next_cursor").takeIf { it.isNotBlank() }
+                            ?: r.optString("nextPageToken").takeIf { it.isNotBlank() }
+                    }
+                    if (hasMore && !nextCursor.isNullOrBlank() && names.size > beforeCount && nextCursor != cursor) {
+                        cursor = nextCursor
+                    } else {
+                        break
+                    }
+                }
+
+                if (succeeded && names.isNotEmpty()) {
                     val prioritized = names.distinct().sortedWith(
                         compareBy<String>(
                             { if (it in freeIds) 0 else 1 },
                             { id ->
                                 when {
-                                    id.endsWith(":free", ignoreCase = true) -> 0
-                                    id.contains("gpt-4.1-mini") || id.contains("gpt-4o-mini") -> 1
-                                    id.contains("gemini") && id.contains("flash") -> 2
-                                    id.contains("deepseek") || id.contains("qwen") -> 3
-                                    id.contains("llama-3.3") || id.contains("llama-3.1") -> 4
-                                    id.contains("gpt-4.1") || id.contains("gpt-4o") -> 5
-                                    id.contains("claude") -> 6
-                                    else -> 7
+                                    id.endsWith(":free", ignoreCase = true) || id.contains("-free", ignoreCase = true) -> 0
+                                    id.contains("gpt-5-nano", ignoreCase = true) || id.equals("big-pickle", ignoreCase = true) -> 1
+                                    id.contains("gpt-4.1-mini") || id.contains("gpt-4o-mini") -> 2
+                                    id.contains("gemini") && id.contains("flash") -> 3
+                                    id.contains("deepseek") || id.contains("qwen") -> 4
+                                    id.contains("llama-3.3") || id.contains("llama-3.1") -> 5
+                                    id.contains("gpt-4.1") || id.contains("gpt-4o") -> 6
+                                    id.contains("claude") -> 7
+                                    else -> 8
                                 }
                             },
                             { it.lowercase() }
                         )
                     )
-                    return@withContext Result.success(prioritized.take(250))
+                    return@withContext Result.success(prioritized.take(MAX_FETCHED_MODELS))
                 }
             } catch (e: Exception) {
                 lastError = e
@@ -309,29 +374,181 @@ class AiClient {
             return@withContext Result.failure(IllegalArgumentException("URL must start with http:// or https://"))
         }
         val cleanKey = apiKey.trim()
-        val url = if (base.endsWith("/v1")) "$base/models" else "$base/v1/models"
+        val endpoint = if (base.endsWith("/v1")) "$base/models" else "$base/v1/models"
         try {
-            val req = Request.Builder()
-                .url(url)
-                .addHeader("x-api-key", cleanKey)
-                .addHeader("anthropic-version", "2023-06-01")
-                .get()
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    return@withContext Result.failure(RuntimeException("HTTP ${resp.code}: ${parseError(raw, resp.message)}"))
+            val names = mutableListOf<String>()
+            var afterId: String? = null
+            var pages = 0
+            while (pages < 10) {
+                pages++
+                val url = buildString {
+                    append(endpoint)
+                    append("?limit=1000")
+                    if (!afterId.isNullOrBlank()) {
+                        append("&after_id=").append(java.net.URLEncoder.encode(afterId, "UTF-8"))
+                    }
                 }
-                val arr = JSONObject(raw).optJSONArray("data") ?: JSONArray()
-                val names = mutableListOf<String>()
+                val req = Request.Builder()
+                    .url(url)
+                    .addHeader("x-api-key", cleanKey)
+                    .addHeader("anthropic-version", "2023-06-01")
+                    .get()
+                    .build()
+                val rawBody = httpClient.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        return@withContext Result.failure(RuntimeException("HTTP ${resp.code}: ${parseError(raw, resp.message)}"))
+                    }
+                    raw
+                }
+                val root = JSONObject(rawBody)
+                val arr = root.optJSONArray("data") ?: JSONArray()
                 for (i in 0 until arr.length()) {
                     val id = arr.optJSONObject(i)?.optString("id")?.trim().orEmpty()
                     if (id.isNotBlank()) names.add(id)
                 }
-                Result.success(names.distinct().take(100))
+                val hasMore = root.optBoolean("has_more", false)
+                val lastId = root.optString("last_id").takeIf { it.isNotBlank() }
+                if (hasMore && lastId != null && lastId != afterId) {
+                    afterId = lastId
+                } else {
+                    break
+                }
             }
+            Result.success(names.distinct().take(MAX_FETCHED_MODELS))
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    private data class ParsedModelEntry(
+        val id: String,
+        val pricing: JSONObject? = null,
+        val cost: JSONObject? = null,
+        val explicitFree: Boolean = false
+    )
+
+    private fun extractModelEntries(raw: String): List<ParsedModelEntry> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val entries = mutableListOf<ParsedModelEntry>()
+        fun readArray(arr: JSONArray) {
+            for (i in 0 until arr.length()) {
+                val item = arr.opt(i)
+                when (item) {
+                    is String -> if (item.isNotBlank()) entries.add(ParsedModelEntry(item.trim()))
+                    is JSONObject -> {
+                        val id = item.optString("id")
+                            .ifBlank { item.optString("name") }
+                            .ifBlank { item.optString("model") }
+                            .trim()
+                        if (id.isNotBlank()) {
+                            val tierFree = item.optString("tier").equals("free", ignoreCase = true) ||
+                                item.optString("access").equals("free", ignoreCase = true)
+                            val boolFree = item.optBoolean("free", false) ||
+                                item.optBoolean("is_free", false) ||
+                                item.optBoolean("isFree", false)
+                            entries.add(
+                                ParsedModelEntry(
+                                    id = id,
+                                    pricing = item.optJSONObject("pricing") ?: item.optJSONObject("price"),
+                                    cost = item.optJSONObject("cost"),
+                                    explicitFree = boolFree || tierFree
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (trimmed.startsWith("[")) {
+            runCatching { readArray(JSONArray(trimmed)) }
+            return entries
+        }
+        val root = runCatching { JSONObject(trimmed) }.getOrNull() ?: return emptyList()
+        val arr = root.optJSONArray("data")
+            ?: root.optJSONArray("models")
+            ?: root.optJSONArray("items")
+            ?: root.optJSONObject("result")?.optJSONArray("data")
+            ?: root.optJSONArray("result")
+        if (arr != null) {
+            readArray(arr)
+            return entries
+        }
+        // Handle object map format (e.g. { "data": { "model-id": { ... } } } or { "models": { ... } })
+        val mapObj = root.optJSONObject("data") ?: root.optJSONObject("models")
+        if (mapObj != null) {
+            val keys = mapObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val obj = mapObj.optJSONObject(k)
+                val id = obj?.optString("id")?.ifBlank { k }?.trim() ?: k.trim()
+                if (id.isNotBlank()) {
+                    val boolFree = obj?.optBoolean("free", false) == true || obj?.optBoolean("is_free", false) == true
+                    val tierFree = obj?.optString("tier").equals("free", ignoreCase = true)
+                    entries.add(
+                        ParsedModelEntry(
+                            id = id,
+                            pricing = obj?.optJSONObject("pricing") ?: obj?.optJSONObject("price"),
+                            cost = obj?.optJSONObject("cost"),
+                            explicitFree = boolFree || tierFree
+                        )
+                    )
+                }
+            }
+        }
+        return entries
+    }
+
+    companion object {
+        const val MAX_FETCHED_MODELS = 1000
+
+        private fun isZeroPrice(obj: JSONObject?, keys: List<String>): Boolean {
+            if (obj == null) return false
+            var foundAny = false
+            for (k in keys) {
+                if (!obj.has(k)) continue
+                val v = obj.optString(k).trim()
+                val n = v.toDoubleOrNull() ?: return false
+                foundAny = true
+                if (n != 0.0) return false
+            }
+            return foundAny
+        }
+
+        fun isFreeModel(
+            providerType: String,
+            baseUrl: String,
+            modelId: String,
+            pricing: JSONObject? = null,
+            cost: JSONObject? = null,
+            explicitFree: Boolean = false
+        ): Boolean {
+            if (explicitFree) return true
+            val typeLow = providerType.lowercase()
+            val urlLow = baseUrl.lowercase()
+            val idLow = modelId.lowercase()
+            if (typeLow == "ollama") return true
+            if (idLow.contains(":free") || idLow.endsWith("-free") || idLow.endsWith("_free") ||
+                idLow.contains("(free)") || idLow.contains("/free") || idLow == "big-pickle" ||
+                idLow == "gpt-5-nano" || idLow == "grok-code"
+            ) return true
+            if (isZeroPrice(pricing, listOf("prompt", "completion")) ||
+                isZeroPrice(pricing, listOf("input", "output")) ||
+                isZeroPrice(cost, listOf("input", "output"))
+            ) return true
+            if (typeLow == "gemini" && (idLow.contains("flash") || idLow.startsWith("gemma"))) return true
+            if (typeLow == "groq" && (idLow.contains("llama") || idLow.contains("gemma") || idLow.contains("qwen") || idLow.contains("mixtral") || idLow.contains("deepseek"))) return true
+            if (urlLow.contains("opencode.ai") && (
+                    idLow.contains("free") ||
+                        idLow.contains("big-pickle") ||
+                        idLow.contains("gpt-5-nano") ||
+                        idLow.contains("mimo-") ||
+                        idLow.contains("nemotron-") ||
+                        idLow.contains("trinity-")
+                    )
+            ) return true
+            return false
         }
     }
 

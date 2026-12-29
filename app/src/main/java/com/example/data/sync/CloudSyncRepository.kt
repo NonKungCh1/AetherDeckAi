@@ -303,7 +303,7 @@ class CloudSyncRepository(
                     "providerType" to p.providerType.ifBlank { "openai" }.take(40),
                     "baseUrl" to p.baseUrl.take(500),
                     "defaultModel" to p.defaultModel.take(160),
-                    "availableModelsCsv" to p.availableModelsCsv.take(8000),
+                    "availableModelsCsv" to p.availableModelsCsv.take(50000),
                     "isEnabled" to p.isEnabled,
                     "requiresApiKey" to p.requiresApiKey,
                     "updatedAt" to FieldValue.serverTimestamp()
