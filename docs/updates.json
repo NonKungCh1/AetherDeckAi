@@ -5,14 +5,14 @@
     "version": "2.3.1-bata",
     "downloadUrl": "./downloads/AetherDeckAi-2.3.1-bata.apk",
     "pageUrl": "./",
-    "notes": "AetherDeckAi 2.3.1-bata for Android. Starting at 2.4.0 the Android package ID will move to com.nonkungch.AetherDeckAi.",
-    "sizeBytes": 31826040
+    "notes": "AetherDeckAi 2.3.1-bata for Android: Free models & full API Key model discovery, fixed PC bridge sync (port 4789 + desktop_call parser + AI model push), and crisp vector icons for all MCP presets.",
+    "sizeBytes": 32743502
   },
   "windows": {
     "version": "1.0.1-bata",
     "downloadUrl": "./downloads/AetherDeckAi-Desktop-1.0.1-bata.zip",
     "pageUrl": "./",
-    "notes": "AetherDeckAi Desktop 1.0.1-bata (Native Electron, Antigravity UI, MCP & Skill plugins).",
-    "sizeBytes": 844550
+    "notes": "AetherDeckAi Desktop 1.0.1-bata: Local Login/Register (scrypt), live mobile AI model sync & searchable Model Picker with FREE filter, all 86 MCP presets in 10 categories with crisp vector icons.",
+    "sizeBytes": 866233
   }
 }

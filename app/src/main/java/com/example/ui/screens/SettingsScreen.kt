@@ -68,6 +68,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -147,7 +148,8 @@ fun SettingsScreen(
     desktopBridgeStatus: com.example.data.remote.DesktopHealthStatus? = null,
     hasDesktopBridgeToken: Boolean = false,
     onSaveDesktopBridge: (String, String) -> Unit = { _, _ -> },
-    onTestDesktopBridge: () -> Unit = {}
+    onTestDesktopBridge: () -> Unit = {},
+    onSyncAiToDesktop: (Boolean) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -526,6 +528,14 @@ fun SettingsScreen(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("pc_bridge_token_input")
                         )
+                        var syncApiKeyToPc by remember { mutableStateOf(false) }
+                        if (!desktopBridgeStatus?.error.isNullOrBlank() && desktopBridgeStatus?.ok != true) {
+                            Text(
+                                text = "ข้อผิดพลาดล่าสุด: ${desktopBridgeStatus?.error}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RoseError
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -547,6 +557,30 @@ fun SettingsScreen(
                             ) {
                                 Text("ทดสอบ", maxLines = 1)
                             }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "ส่ง API Key ไปพร้อมโมเดล (เฉพาะ Wi-Fi ส่วนตัว)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = syncApiKeyToPc,
+                                onCheckedChange = { syncApiKeyToPc = it }
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onSyncAiToDesktop(syncApiKeyToPc) },
+                            enabled = desktopBridgeStatus?.ok == true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("pc_bridge_sync_ai_button")
+                        ) {
+                            Text("ซิงก์โมเดล AI ทั้งหมดจากมือถือไปคอม", maxLines = 1)
                         }
                     }
                 }
@@ -1208,25 +1242,67 @@ internal fun ProviderEditorDialog(
                             }
                         }
 
+                        var modelSearch by remember { mutableStateOf("") }
+                        var freeOnly by remember { mutableStateOf(false) }
+                        val filteredModels = remember(availableModels, modelSearch, freeOnly, type) {
+                            availableModels.filter { m ->
+                                val isFree = m.contains(":free", true) ||
+                                    type == "ollama" ||
+                                    (type == "gemini" && (m.contains("flash", true) || m.startsWith("gemma", true)))
+                                val okFree = !freeOnly || isFree
+                                val okQuery = modelSearch.isBlank() || m.contains(modelSearch.trim(), ignoreCase = true)
+                                okFree && okQuery
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = modelSearch,
+                                onValueChange = { modelSearch = it },
+                                placeholder = { Text("ค้นหาโมเดล (${availableModels.size})...", style = MaterialTheme.typography.bodySmall) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = freeOnly,
+                                onClick = { freeOnly = !freeOnly },
+                                label = { Text("FREE", maxLines = 1) }
+                            )
+                        }
+
                         DropdownMenu(
                             expanded = showModelDropdown,
                             onDismissRequest = { showModelDropdown = false },
-                            modifier = Modifier.widthIn(min = 240.dp, max = 320.dp)
+                            modifier = Modifier.widthIn(min = 240.dp, max = 340.dp)
                         ) {
-                            availableModels.forEach { m ->
+                            if (filteredModels.isEmpty()) {
                                 DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = if (m == selectedModel) "✓ $m" else m,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (m == selectedModel) SkyCyan else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    },
-                                    onClick = {
-                                        selectedModel = m
-                                        showModelDropdown = false
-                                    }
+                                    text = { Text("ไม่พบโมเดลที่ตรงกับตัวกรอง", style = MaterialTheme.typography.labelMedium) },
+                                    onClick = { showModelDropdown = false }
                                 )
+                            } else {
+                                filteredModels.take(80).forEach { m ->
+                                    val isFreeBadge = m.contains(":free", true) ||
+                                        type == "ollama" ||
+                                        (type == "gemini" && (m.contains("flash", true) || m.startsWith("gemma", true)))
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = (if (m == selectedModel) "✓ " else "") + m + (if (isFreeBadge) "  [FREE]" else ""),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (m == selectedModel) SkyCyan else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        onClick = {
+                                            selectedModel = m
+                                            showModelDropdown = false
+                                        }
+                                    )
+                                }
                             }
                         }
                     }

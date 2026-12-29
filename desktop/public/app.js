@@ -17,6 +17,10 @@
     status: {
       displayName: "",
       accountEmail: "",
+      auth: { loggedIn: false, email: "", displayName: "", accountCount: 0 },
+      syncedProviders: [],
+      syncedModelCount: 0,
+      syncedAt: 0,
       workspaceRoots: [],
       lanUrls: [],
       pairingToken: "",
@@ -26,6 +30,10 @@
       auditLogs: []
     },
     aiConfig: { provider: "ollama", baseUrl: "http://127.0.0.1:11434", model: "qwen2.5-coder:7b", hasApiKey: false, apiKeyPreview: "" },
+    liveModels: [],
+    modelSearch: "",
+    modelFreeOnly: false,
+    authMode: "login",
     conversations: [],
     activeConvId: null,
     messages: [],
@@ -36,6 +44,20 @@
     editorTabs: [],
     activeTabPath: "",
     expandedDirs: new Set()
+  };
+
+  const PROVIDER_DEFAULTS = {
+    ollama: { baseUrl: "http://127.0.0.1:11434", model: "qwen2.5-coder:7b" },
+    openrouter: { baseUrl: "https://openrouter.ai/api", model: "meta-llama/llama-3.3-70b-instruct:free" },
+    gemini: { baseUrl: "https://generativelanguage.googleapis.com", model: "gemini-2.5-flash" },
+    openai: { baseUrl: "https://api.openai.com", model: "gpt-4o-mini" },
+    groq: { baseUrl: "https://api.groq.com/openai", model: "llama-3.3-70b-versatile" },
+    deepseek: { baseUrl: "https://api.deepseek.com", model: "deepseek-chat" },
+    qwen: { baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode", model: "qwen-plus" },
+    kimi: { baseUrl: "https://api.moonshot.cn", model: "moonshot-v1-8k" },
+    grok: { baseUrl: "https://api.x.ai", model: "grok-2-latest" },
+    anthropic: { baseUrl: "https://api.anthropic.com", model: "claude-3-5-sonnet-latest" },
+    custom: { baseUrl: "", model: "" }
   };
 
   function el(tag, className, text) {
@@ -111,10 +133,154 @@
     dot.classList.toggle("ready", aiReady);
   }
 
+  function renderAuthButton() {
+    const auth = state.status.auth || {};
+    const labelEl = document.getElementById("authSidebarLabel");
+    const avatarEl = document.getElementById("authAvatar");
+    if (!labelEl || !avatarEl) return;
+    if (auth.loggedIn) {
+      const name = auth.displayName || auth.email.split("@")[0] || "Account";
+      labelEl.textContent = name;
+      avatarEl.textContent = name.charAt(0).toUpperCase();
+    } else {
+      labelEl.textContent = "Sign In / Register";
+      avatarEl.textContent = "?";
+    }
+  }
+
   function renderWelcome() {
     document.getElementById("welcomeTitle").textContent = `Welcome back, ${getGreetingName()}. Where should we pick up?`;
-    const label = `${state.aiConfig.provider.toUpperCase()} · ${state.aiConfig.model || "No model"}`;
+    const label = `${(state.aiConfig.provider || "ollama").toUpperCase()} · ${state.aiConfig.model || "No model"}`;
     document.getElementById("modelSelectorLabel").textContent = label;
+    renderAuthButton();
+  }
+
+  function isLikelyFree(modelId, provider) {
+    const low = String(modelId || "").toLowerCase();
+    if (provider === "ollama") return true;
+    if (low.includes(":free") || low.includes("(free)") || low.endsWith("-free")) return true;
+    if (provider === "gemini" && (low.includes("flash") || low.includes("gemma"))) return true;
+    if (provider === "groq" && (low.includes("llama") || low.includes("gemma") || low.includes("qwen") || low.includes("mixtral"))) return true;
+    return false;
+  }
+
+  function renderModelPicker() {
+    const listEl = document.getElementById("modelPickerList");
+    const freeBtn = document.getElementById("modelFreeFilterBtn");
+    const hintEl = document.getElementById("modelPopoverHint");
+    if (!listEl) return;
+    freeBtn.classList.toggle("active", state.modelFreeOnly);
+    listEl.textContent = "";
+
+    const q = state.modelSearch.trim().toLowerCase();
+    let totalShown = 0;
+
+    function addOption(labelText, isFree, isActive, onSelect) {
+      const btn = el("button", "model-option-btn" + (isActive ? " active" : ""));
+      btn.type = "button";
+      btn.appendChild(el("span", "model-option-name", labelText));
+      if (isFree) btn.appendChild(el("span", "free-badge", "FREE"));
+      btn.addEventListener("click", onSelect);
+      listEl.appendChild(btn);
+      totalShown++;
+    }
+
+    const syncedProviders = Array.isArray(state.status.syncedProviders) ? state.status.syncedProviders : [];
+    syncedProviders.forEach((p) => {
+      const details = Array.isArray(p.modelDetails) && p.modelDetails.length > 0
+        ? p.modelDetails
+        : (p.models || []).map((id) => ({ id, isFree: isLikelyFree(id, p.providerType) }));
+      const filtered = details.filter((m) => {
+        if (state.modelFreeOnly && !m.isFree) return false;
+        if (q && !`${p.name} ${p.providerType} ${m.id}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      if (filtered.length === 0) return;
+      listEl.appendChild(el("div", "model-group-label", `มือถือ · ${p.name} (${filtered.length})`));
+      filtered.forEach((m) => {
+        const isActive = state.aiConfig.provider === p.providerType && state.aiConfig.model === m.id;
+        addOption(m.id, m.isFree, isActive, async () => {
+          try {
+            const res = await bridge.invoke("ai:selectModel", { providerId: p.id, provider: p.providerType, baseUrl: p.baseUrl, model: m.id });
+            state.status = res.status || state.status;
+            state.aiConfig = { provider: res.provider, baseUrl: res.baseUrl, model: res.model, hasApiKey: res.hasApiKey, apiKeyPreview: res.apiKeyPreview };
+            document.getElementById("modelPickerPopover").classList.add("hidden");
+            renderBadges();
+            renderWelcome();
+            toast(`เปลี่ยนเป็น ${p.name} · ${m.id}`);
+          } catch (err) {
+            toast(err.message, true);
+          }
+        });
+      });
+    });
+
+    const liveFiltered = (state.liveModels || []).filter((m) => {
+      if (state.modelFreeOnly && !m.isFree) return false;
+      if (q && !m.id.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if (liveFiltered.length > 0) {
+      listEl.appendChild(el("div", "model-group-label", `API Key ล่าสุด (${state.aiConfig.provider.toUpperCase()} · ${liveFiltered.length})`));
+      liveFiltered.forEach((m) => {
+        const isActive = state.aiConfig.model === m.id;
+        addOption(m.id, m.isFree, isActive, async () => {
+          try {
+            const res = await bridge.invoke("ai:selectModel", { provider: state.aiConfig.provider, baseUrl: state.aiConfig.baseUrl, model: m.id });
+            state.status = res.status || state.status;
+            state.aiConfig = { provider: res.provider, baseUrl: res.baseUrl, model: res.model, hasApiKey: res.hasApiKey, apiKeyPreview: res.apiKeyPreview };
+            document.getElementById("modelPickerPopover").classList.add("hidden");
+            renderBadges();
+            renderWelcome();
+            toast(`เปลี่ยนเป็น ${m.id}`);
+          } catch (err) {
+            toast(err.message, true);
+          }
+        });
+      });
+    }
+
+    if (totalShown === 0) {
+      listEl.appendChild(el("div", "conv-empty", "ยังไม่มีโมเดล — กด ↻ เพื่อดึงจาก API Key หรือกด Sync จากแอปมือถือ"));
+    }
+    hintEl.textContent = `ซิงก์จากมือถือ ${state.status.syncedModelCount || 0} โมเดล`;
+  }
+
+  function openAuthModal(defaultMode = "login") {
+    state.authMode = defaultMode;
+    document.getElementById("authModal").classList.remove("hidden");
+    renderAuthModal();
+  }
+
+  function renderAuthModal() {
+    const auth = state.status.auth || {};
+    const tabsWrap = document.getElementById("authTabsWrap");
+    const formPane = document.getElementById("authFormPane");
+    const signedPane = document.getElementById("authSignedInPane");
+    const errEl = document.getElementById("authErrorText");
+    errEl.classList.add("hidden");
+    errEl.textContent = "";
+
+    if (auth.loggedIn) {
+      tabsWrap.classList.add("hidden");
+      formPane.classList.add("hidden");
+      signedPane.classList.remove("hidden");
+      const name = auth.displayName || auth.email.split("@")[0] || "User";
+      document.getElementById("authSignedInName").textContent = name;
+      document.getElementById("authSignedInEmail").textContent = auth.email;
+      document.getElementById("authSignedInAvatar").textContent = name.charAt(0).toUpperCase();
+      return;
+    }
+
+    tabsWrap.classList.remove("hidden");
+    formPane.classList.remove("hidden");
+    signedPane.classList.add("hidden");
+    const isReg = state.authMode === "register";
+    document.getElementById("authTabLogin").classList.toggle("active", !isReg);
+    document.getElementById("authTabRegister").classList.toggle("active", isReg);
+    document.getElementById("authDisplayNameField").classList.toggle("hidden", !isReg);
+    document.getElementById("authSubmitBtn").textContent = isReg ? "สมัครสมาชิก" : "เข้าสู่ระบบ";
+    document.getElementById("authPasswordInput").setAttribute("autocomplete", isReg ? "new-password" : "current-password");
   }
 
   function renderProjectSelector() {
@@ -476,6 +642,14 @@
       rootsWrap.appendChild(row);
     });
 
+    const syncMsg = state.status.syncedModelCount > 0
+      ? `ซิงก์จากมือถือแล้ว ${(state.status.syncedProviders || []).length} Providers · ${state.status.syncedModelCount} โมเดล`
+      : "ยังไม่มีโมเดลที่ซิงก์จากมือถือ (เชื่อมต่อจากมือถือแล้วกด Sync โมเดล AI)";
+    const aiSyncEl = document.getElementById("syncedModelsSummaryText");
+    if (aiSyncEl) aiSyncEl.textContent = syncMsg;
+    const syncPaneAiEl = document.getElementById("syncMobileAiSummaryText");
+    if (syncPaneAiEl) syncPaneAiEl.textContent = syncMsg;
+
     document.getElementById("extensionStatusDetail").textContent = state.status.extensionConnected
       ? `เชื่อมต่อแล้ว (${state.status.extensionInfo?.browser || "Chrome/Edge"} v${state.status.extensionInfo?.version || ""})`
       : "ยังไม่เชื่อมต่อ — โหลดโฟลเดอร์ browser-extension ใน Chrome/Edge แล้ววาง Pairing Token";
@@ -554,9 +728,13 @@
       });
     });
 
-    document.addEventListener("click", () => {
+    document.addEventListener("click", (ev) => {
       document.getElementById("menuDropdown").classList.add("hidden");
       document.getElementById("composerQuickMenu").classList.add("hidden");
+      const pop = document.getElementById("modelPickerPopover");
+      if (pop && !pop.contains(ev.target) && !document.getElementById("modelSelectorBtn").contains(ev.target)) {
+        pop.classList.add("hidden");
+      }
     });
 
     document.getElementById("homeLogoBtn").addEventListener("click", startNewConversation);
@@ -592,9 +770,92 @@
     document.getElementById("navAutomationsBtn").addEventListener("click", () => setView("automations"));
     document.getElementById("navPluginsBtn").addEventListener("click", () => setView("plugins"));
     document.getElementById("openSettingsBtn").addEventListener("click", () => openSettings("general"));
+    document.getElementById("openAuthBtn").addEventListener("click", () => openAuthModal("login"));
     document.getElementById("composerPluginChip").addEventListener("click", () => setView("plugins"));
-    document.getElementById("modelSelectorBtn").addEventListener("click", () => openSettings("ai"));
+    document.getElementById("modelSelectorBtn").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const pop = document.getElementById("modelPickerPopover");
+      const opening = pop.classList.contains("hidden");
+      pop.classList.toggle("hidden", !opening);
+      if (opening) {
+        renderModelPicker();
+        document.getElementById("modelSearchInput").focus();
+      }
+    });
+    document.getElementById("modelSearchInput").addEventListener("input", (e) => {
+      state.modelSearch = e.target.value || "";
+      renderModelPicker();
+    });
+    document.getElementById("modelFreeFilterBtn").addEventListener("click", () => {
+      state.modelFreeOnly = !state.modelFreeOnly;
+      renderModelPicker();
+    });
+    document.getElementById("openAiSettingsFromPopoverBtn").addEventListener("click", () => {
+      document.getElementById("modelPickerPopover").classList.add("hidden");
+      openSettings("ai");
+    });
+    document.getElementById("modelFetchLiveBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("modelFetchLiveBtn");
+      btn.disabled = true;
+      try {
+        const res = await bridge.invoke("ai:fetchModels", {});
+        state.liveModels = res.models || [];
+        renderModelPicker();
+        toast(`พบ ${res.models.length} โมเดล (ฟรี ${res.freeCount})`);
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
     document.getElementById("browserToggleBtn").addEventListener("click", () => openSettings("sync"));
+
+    // Auth Modal Events
+    document.getElementById("closeAuthModalBtn").addEventListener("click", () => {
+      document.getElementById("authModal").classList.add("hidden");
+    });
+    document.getElementById("authTabLogin").addEventListener("click", () => {
+      state.authMode = "login";
+      renderAuthModal();
+    });
+    document.getElementById("authTabRegister").addEventListener("click", () => {
+      state.authMode = "register";
+      renderAuthModal();
+    });
+    document.getElementById("authSubmitBtn").addEventListener("click", async () => {
+      const email = document.getElementById("authEmailInput").value.trim();
+      const password = document.getElementById("authPasswordInput").value;
+      const displayName = document.getElementById("authDisplayNameInput").value.trim();
+      const errEl = document.getElementById("authErrorText");
+      errEl.classList.add("hidden");
+      const btn = document.getElementById("authSubmitBtn");
+      btn.disabled = true;
+      try {
+        const action = state.authMode === "register" ? "auth:register" : "auth:login";
+        const res = await bridge.invoke(action, { email, password, displayName });
+        state.status = res.status;
+        document.getElementById("authPasswordInput").value = "";
+        renderWelcome();
+        renderAuthModal();
+        toast(state.authMode === "register" ? "สมัครสมาชิกและเข้าสู่ระบบแล้ว" : "เข้าสู่ระบบสำเร็จ");
+      } catch (err) {
+        errEl.textContent = err.message || "ดำเนินการไม่สำเร็จ";
+        errEl.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    document.getElementById("authLogoutBtn").addEventListener("click", async () => {
+      try {
+        const res = await bridge.invoke("auth:logout");
+        state.status = res.status;
+        renderWelcome();
+        renderAuthModal();
+        toast("ออกจากระบบแล้ว");
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
 
     document.getElementById("composerModeSelect").addEventListener("change", (e) => {
       setView(e.target.value === "editor" ? "editor" : "chat");
@@ -731,14 +992,34 @@
       }
     });
     document.getElementById("settingAiProvider").addEventListener("change", (e) => {
-      const p = e.target.value;
-      const urlEl = document.getElementById("settingAiBaseUrl");
-      const modelEl = document.getElementById("settingAiModel");
-      if (p === "ollama") { urlEl.value = "http://127.0.0.1:11434"; modelEl.value = "qwen2.5-coder:7b"; }
-      else if (p === "gemini") { urlEl.value = "https://generativelanguage.googleapis.com"; modelEl.value = "gemini-2.5-flash"; }
-      else if (p === "openai") { urlEl.value = "https://api.openai.com"; modelEl.value = "gpt-4o-mini"; }
-      else if (p === "deepseek") { urlEl.value = "https://api.deepseek.com"; modelEl.value = "deepseek-chat"; }
-      else if (p === "openrouter") { urlEl.value = "https://openrouter.ai/api"; modelEl.value = "openai/gpt-4o-mini"; }
+      const def = PROVIDER_DEFAULTS[e.target.value];
+      if (!def) return;
+      document.getElementById("settingAiBaseUrl").value = def.baseUrl;
+      if (def.model) document.getElementById("settingAiModel").value = def.model;
+    });
+    document.getElementById("fetchAiModelsBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("fetchAiModelsBtn");
+      const statusEl = document.getElementById("fetchedModelsStatusText");
+      btn.disabled = true;
+      statusEl.textContent = "กำลังดึงรายชื่อโมเดลทั้งหมด...";
+      try {
+        const res = await bridge.invoke("ai:fetchModels", {
+          provider: document.getElementById("settingAiProvider").value,
+          baseUrl: document.getElementById("settingAiBaseUrl").value.trim(),
+          apiKey: document.getElementById("settingAiApiKey").value.trim()
+        });
+        state.liveModels = res.models || [];
+        if (res.models.length > 0 && !document.getElementById("settingAiModel").value.trim()) {
+          document.getElementById("settingAiModel").value = res.models[0].id;
+        }
+        statusEl.textContent = `พบทั้งหมด ${res.models.length} โมเดล (ฟรี ${res.freeCount} โมเดล) — กดปุ่มชื่อโมเดลด้านล่างช่องแชทเพื่อเลือกได้เลย`;
+        toast(`ดึงโมเดลสำเร็จ ${res.models.length} ตัว (ฟรี ${res.freeCount})`);
+      } catch (err) {
+        statusEl.textContent = err.message || "ดึงรายชื่อโมเดลไม่สำเร็จ";
+        toast(err.message, true);
+      } finally {
+        btn.disabled = false;
+      }
     });
     document.getElementById("saveAiSettingsBtn").addEventListener("click", async () => {
       try {
@@ -787,10 +1068,18 @@
     }
     setInterval(() => {
       bridge.invoke("status").then((st) => {
+        const prevSyncAt = state.status.syncedAt || 0;
         state.status = st;
+        if (st.ai) state.aiConfig = st.ai;
         renderBadges();
+        renderWelcome();
+        if ((st.syncedAt || 0) !== prevSyncAt && (st.syncedAt || 0) > 0) {
+          toast(`ซิงก์โมเดล AI จากมือถือแล้ว (${st.syncedModelCount || 0} โมเดล)`);
+          const pop = document.getElementById("modelPickerPopover");
+          if (pop && !pop.classList.contains("hidden")) renderModelPicker();
+        }
       }).catch(() => {});
-    }, 6000);
+    }, 5000);
   }
 
   init();

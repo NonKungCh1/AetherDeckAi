@@ -219,7 +219,10 @@ fun McpDetailScreen(
                             McpCatalogMonogramIcon(
                                 monogram = headerCatalogMatch.monogram,
                                 accentHex = headerCatalogMatch.accentHex,
-                                sizeDp = 46
+                                sizeDp = 46,
+                                presetType = headerCatalogMatch.presetType,
+                                category = headerCatalogMatch.category,
+                                name = headerCatalogMatch.name
                             )
                         } else {
                             Surface(

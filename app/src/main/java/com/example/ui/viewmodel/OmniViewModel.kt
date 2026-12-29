@@ -159,14 +159,63 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             val email = _currentUser.value?.email.orEmpty()
             val status = DesktopBridgeClient.checkStatus(url, tok, email)
             _desktopBridgeStatus.value = status
+            if (status.ok) {
+                syncAiModelsToDesktop(includeApiKey = false, urlOverride = url, tokenOverride = tok, silent = true)
+            }
             _events.tryEmit(
                 if (status.ok) {
                     val extText = if (status.extensionConnected) "Extension เชื่อมต่อแล้ว" else "ยังไม่ได้เชื่อม Extension"
-                    "PC Companion v${status.version} พร้อมใช้งาน • $extText"
+                    "PC Companion v${status.version} พร้อมใช้งาน • $extText (ซิงก์โมเดล AI แล้ว)"
                 } else {
                     "เชื่อมต่อ PC Companion ไม่ได้: ${status.error}"
                 }
             )
+        }
+    }
+
+    fun syncAiModelsToDesktop(
+        includeApiKey: Boolean = false,
+        urlOverride: String? = null,
+        tokenOverride: String? = null,
+        silent: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val url = DesktopBridgeClient.normalizeUrl(urlOverride ?: prefs.value.desktopBridgeUrl)
+            val tok = (tokenOverride ?: getDesktopBridgeToken()).trim()
+            if (url.isBlank() || tok.isBlank()) {
+                if (!silent) _events.tryEmit("กรุณาเชื่อม PC Companion ก่อนซิงก์โมเดล")
+                return@launch
+            }
+            val p = prefs.value
+            val allProviders = container.database.providerDao().getAllOnce()
+            val payloads = allProviders.map { cfg ->
+                val key = if (includeApiKey && cfg.requiresApiKey) {
+                    container.keyVault.getSecret(SecureKeyVault.providerSlot(cfg.id))
+                } else null
+                com.example.data.remote.SyncedProviderPayload(
+                    id = cfg.id,
+                    name = cfg.name,
+                    providerType = cfg.providerType,
+                    baseUrl = cfg.baseUrl,
+                    defaultModel = cfg.defaultModel,
+                    models = cfg.models,
+                    apiKey = key
+                )
+            }
+            val res = DesktopBridgeClient.pushAiSync(
+                baseUrl = url,
+                token = tok,
+                accountEmail = _currentUser.value?.email.orEmpty(),
+                activeProviderId = p.selectedProviderId,
+                activeModelId = p.selectedModelId,
+                providers = payloads
+            )
+            if (!silent) {
+                res.fold(
+                    onSuccess = { count -> _events.tryEmit("ซิงก์โมเดล AI ไปคอมแล้ว ($count โมเดล)") },
+                    onFailure = { e -> _events.tryEmit("ซิงก์โมเดลไม่สำเร็จ: ${e.localizedMessage}") }
+                )
+            }
         }
     }
 
@@ -998,7 +1047,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         initialReply: String,
         onProgress: (String) -> Unit
     ): String {
-        val callBlockRegex = Regex("```(mcp_call|desktop_call)\\s*\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+        val callBlockRegex = Regex("```(?:(mcp_call|desktop_call)\\s*\\n?([\\s\\S]*?)```)", RegexOption.IGNORE_CASE)
         var currentReply = initialReply
         val logBuilder = StringBuilder()
         var workingHistory = baseHistory
@@ -1011,8 +1060,8 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 ?: return@runMcpToolLoopIfRequested if (logBuilder.isEmpty()) currentReply else "$logBuilder\n\n$currentReply"
 
             if (blockType == "desktop_call") {
-                val action = parsed.optString("action").trim()
-                val args = parsed.optJSONObject("arguments") ?: org.json.JSONObject()
+                val action = parsed.optString("action").ifBlank { parsed.optString("tool") }.trim()
+                val args = parsed.optJSONObject("arguments") ?: parsed.optJSONObject("args") ?: parsed
                 val bridgeUrl = prefs.value.desktopBridgeUrl
                 val bridgeToken = getDesktopBridgeToken()
                 if (action.isBlank() || bridgeUrl.isBlank() || bridgeToken.isBlank()) {
@@ -1311,12 +1360,15 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                             provider.copy(
                                 baseUrl = cleanBase,
                                 defaultModel = bestDefault,
-                                availableModelsCsv = liveModels.take(30).joinToString(",")
+                                availableModelsCsv = liveModels.take(250).joinToString(",")
                             )
                         )
                         val p = prefs.value
                         if (p.selectedProviderId == provider.id && p.selectedModelId !in liveModels) {
                             container.preferences.setSelectedModel(provider.id, bestDefault)
+                        }
+                        if (_desktopBridgeStatus.value?.ok == true) {
+                            syncAiModelsToDesktop(includeApiKey = false, silent = true)
                         }
                         TestStatus.Success("OK • ${liveModels.size} models")
                     } else {

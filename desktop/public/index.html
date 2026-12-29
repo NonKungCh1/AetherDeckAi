@@ -71,6 +71,10 @@
         <button class="show-more-btn hidden" id="toggleMoreConvsBtn" type="button">Show More</button>
 
         <div class="sidebar-footer">
+          <button class="nav-item account-btn" id="openAuthBtn" type="button">
+            <span class="account-avatar" id="authAvatar">?</span>
+            <span class="account-label" id="authSidebarLabel">Sign In / Register</span>
+          </button>
           <button class="nav-item settings-btn" id="openSettingsBtn" type="button">
             <span class="nav-icon">⚙</span>
             <span>Settings</span>
@@ -143,6 +147,18 @@
               </div>
             </div>
             <div class="quick-popover hidden" id="composerQuickMenu"></div>
+            <div class="model-popover hidden" id="modelPickerPopover" role="dialog" aria-label="Select AI Model">
+              <div class="model-popover-head">
+                <input id="modelSearchInput" class="popover-search" type="search" placeholder="ค้นหาโมเดล AI..." autocomplete="off" />
+                <button class="chip-btn" id="modelFreeFilterBtn" type="button">FREE</button>
+                <button class="btn-secondary sm" id="modelFetchLiveBtn" type="button" title="ดึงโมเดลทั้งหมดจาก API Key">↻</button>
+              </div>
+              <div class="model-popover-list" id="modelPickerList"></div>
+              <div class="model-popover-foot">
+                <span class="muted small" id="modelPopoverHint">ดึงอัตโนมัติจากมือถือ & API Key</span>
+                <button class="btn-ghost sm" id="openAiSettingsFromPopoverBtn" type="button">ตั้งค่า AI Provider</button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -200,7 +216,11 @@
               <div class="glass-card">
                 <div class="card-head">
                   <h3>Preset แนะนำ (เหมือนบนมือถือ)</h3>
-                  <span class="muted small">คลิกเพื่อดึงค่าลงฟอร์ม</span>
+                  <span class="muted small" id="mcpPresetCountLabel">คลิกเพื่อดึงค่าลงฟอร์ม</span>
+                </div>
+                <div class="mcp-filter-bar">
+                  <input id="mcpSearchInput" class="popover-search" type="search" placeholder="ค้นหา MCP เช่น GitHub, Firebase, Notion, Slack..." autocomplete="off" />
+                  <div id="mcpCategoryChips" class="mcp-cat-chips"></div>
                 </div>
                 <div id="mcpPresetGrid" class="preset-grid"></div>
               </div>
@@ -355,11 +375,16 @@
             <label class="field">
               <span>Provider</span>
               <select id="settingAiProvider">
-                <option value="ollama">Ollama (Local)</option>
+                <option value="ollama">Ollama (Local · Free)</option>
+                <option value="openrouter">OpenRouter (มีโมเดลฟรี)</option>
                 <option value="gemini">Google Gemini</option>
                 <option value="openai">OpenAI</option>
+                <option value="groq">Groq (เร็ว · มี Free Tier)</option>
                 <option value="deepseek">DeepSeek</option>
-                <option value="openrouter">OpenRouter</option>
+                <option value="qwen">Qwen / DashScope</option>
+                <option value="kimi">Kimi / Moonshot</option>
+                <option value="grok">Grok / xAI</option>
+                <option value="anthropic">Anthropic (Claude)</option>
                 <option value="custom">Custom OpenAI-Compatible</option>
               </select>
             </label>
@@ -377,7 +402,10 @@
               <span class="muted small" id="aiKeyPreviewText"></span>
             </label>
           </div>
+          <p class="muted small mt-12" id="syncedModelsSummaryText">ยังไม่มีโมเดลที่ซิงก์จากมือถือ</p>
+          <p class="muted small" id="fetchedModelsStatusText"></p>
           <div class="form-actions mt-16">
+            <button class="btn-secondary" id="fetchAiModelsBtn" type="button">ดึงโมเดลทั้งหมดจาก API Key</button>
             <button class="btn-secondary" id="clearAiKeyBtn" type="button">ล้าง API Key</button>
             <button class="btn-primary" id="saveAiSettingsBtn" type="button">บันทึก AI Settings</button>
           </div>
@@ -407,12 +435,64 @@
             <div class="item-stack compact" id="workspaceRootsList"></div>
           </div>
           <div class="sync-block mt-12">
+            <h4>Synced AI Models from Mobile</h4>
+            <p class="muted small" id="syncMobileAiSummaryText">ยังไม่มีโมเดลที่ซิงก์จากมือถือ</p>
+          </div>
+          <div class="sync-block mt-12">
             <h4>Browser Extension Status</h4>
             <p class="muted small" id="extensionStatusDetail">Checking...</p>
           </div>
           <div class="sync-block mt-12">
             <h4>Recent Activity</h4>
             <div class="audit-list" id="auditLogList"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Account Auth Modal (Local salted scrypt auth) -->
+  <div class="modal-backdrop hidden" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+    <div class="modal-card auth-modal-card">
+      <div class="modal-head">
+        <h3 id="authModalTitle">บัญชี AetherDeckAi</h3>
+        <button class="icon-btn" id="closeAuthModalBtn" type="button" aria-label="Close Account">✕</button>
+      </div>
+      <div class="modal-tabs" id="authTabsWrap">
+        <button class="seg-tab active" data-auth-tab="login" id="authTabLogin" type="button">เข้าสู่ระบบ</button>
+        <button class="seg-tab" data-auth-tab="register" id="authTabRegister" type="button">สมัครสมาชิก</button>
+      </div>
+      <div class="modal-body">
+        <div id="authFormPane">
+          <label class="field hidden" id="authDisplayNameField">
+            <span>ชื่อที่แสดง</span>
+            <input id="authDisplayNameInput" type="text" maxlength="40" placeholder="เช่น NonKungCh" autocomplete="name" />
+          </label>
+          <label class="field mt-12">
+            <span>อีเมล</span>
+            <input id="authEmailInput" type="email" placeholder="you@example.com" autocomplete="email" />
+          </label>
+          <label class="field mt-12">
+            <span>รหัสผ่าน (อย่างน้อย 6 ตัวอักษร)</span>
+            <input id="authPasswordInput" type="password" placeholder="••••••••" autocomplete="current-password" />
+          </label>
+          <p class="auth-error hidden" id="authErrorText"></p>
+          <div class="form-actions mt-16">
+            <button class="btn-primary full-width" id="authSubmitBtn" type="button">เข้าสู่ระบบ</button>
+          </div>
+          <p class="muted small mt-12">รหัสผ่านถูกเข้ารหัสแบบ Salted Hash (scrypt) และเก็บอย่างปลอดภัยเฉพาะในเครื่องนี้ เพื่อจับคู่กับแอปมือถือ</p>
+        </div>
+
+        <div id="authSignedInPane" class="hidden">
+          <div class="signed-in-card">
+            <div class="account-avatar lg" id="authSignedInAvatar">A</div>
+            <div>
+              <div class="signed-in-name" id="authSignedInName">-</div>
+              <div class="muted small" id="authSignedInEmail">-</div>
+            </div>
+          </div>
+          <div class="form-actions mt-16">
+            <button class="btn-danger" id="authLogoutBtn" type="button">ออกจากระบบ</button>
           </div>
         </div>
       </div>

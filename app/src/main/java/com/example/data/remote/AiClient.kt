@@ -197,21 +197,22 @@ class AiClient {
                     if (!supportsGenerate) continue
                     val id = obj.optString("name").removePrefix("models/").trim()
                     if (id.isBlank() || excluded.any { id.contains(it, ignoreCase = true) }) continue
-                    if (id.startsWith("gemini", ignoreCase = true)) {
-                        names.add(id)
-                    }
+                    names.add(id)
                 }
                 val prioritized = names.distinct().sortedBy { id ->
                     when {
                         id == "gemini-flash-latest" -> 0
-                        id == "gemini-pro-latest" -> 1
-                        id.contains("flash") && !id.contains("lite") && !id.contains("preview") && !id.contains("exp") -> 2
-                        id.contains("flash") -> 3
-                        id.contains("pro") && !id.contains("preview") -> 4
-                        else -> 5
+                        id == "gemini-2.5-flash" -> 1
+                        id.contains("flash-lite") -> 2
+                        id.contains("flash") && !id.contains("preview") && !id.contains("exp") -> 3
+                        id.contains("flash") -> 4
+                        id == "gemini-pro-latest" -> 5
+                        id.contains("pro") && !id.contains("preview") -> 6
+                        id.startsWith("gemma") -> 7
+                        else -> 8
                     }
                 }
-                Result.success(prioritized)
+                Result.success(prioritized.take(150))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -232,45 +233,74 @@ class AiClient {
     }
 
     suspend fun fetchOpenAiCompatibleModels(baseUrl: String, apiKey: String): Result<List<String>> = withContext(Dispatchers.IO) {
-        val base = baseUrl.trim().trimEnd('/')
-        if (!base.startsWith("http://") && !base.startsWith("https://")) {
+        val rawBase = baseUrl.trim().trimEnd('/')
+        if (!rawBase.startsWith("http://") && !rawBase.startsWith("https://")) {
             return@withContext Result.failure(IllegalArgumentException("URL must start with http:// or https://"))
         }
         val cleanKey = apiKey.trim()
-        try {
-            val req = Request.Builder()
-                .url("$base/models")
-                .apply { if (cleanKey.isNotBlank()) addHeader("Authorization", "Bearer $cleanKey") }
-                .get()
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    return@withContext Result.failure(RuntimeException("HTTP ${resp.code}: ${parseError(raw, resp.message)}"))
-                }
-                val arr = JSONObject(raw).optJSONArray("data") ?: JSONArray()
-                val excluded = listOf("embedding", "whisper", "tts", "dall-e", "moderation", "audio", "realtime", "sora", "babbage", "davinci")
-                val names = mutableListOf<String>()
-                for (i in 0 until arr.length()) {
-                    val id = arr.optJSONObject(i)?.optString("id")?.trim().orEmpty()
-                    if (id.isBlank()) continue
-                    if (excluded.any { id.contains(it, ignoreCase = true) }) continue
-                    names.add(id)
-                }
-                val prioritized = names.distinct().sortedBy { id ->
-                    when {
-                        id.contains("gpt-4.1-mini") || id.contains("gpt-4o-mini") -> 0
-                        id.contains("gpt-4.1") || id.contains("gpt-4o") -> 1
-                        id.contains("claude") || id.contains("gemini") -> 2
-                        id.contains("llama-3.3") || id.contains("deepseek") || id.contains("qwen") -> 3
-                        else -> 4
+        val candidates = buildList {
+            add("$rawBase/models")
+            if (!rawBase.endsWith("/v1")) add("$rawBase/v1/models")
+            if (rawBase.endsWith("/v1")) add(rawBase.removeSuffix("/v1") + "/models")
+        }.distinct()
+
+        var lastError: Exception? = null
+        for (url in candidates) {
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .apply { if (cleanKey.isNotBlank()) addHeader("Authorization", "Bearer $cleanKey") }
+                    .get()
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        lastError = RuntimeException("HTTP ${resp.code}: ${parseError(raw, resp.message)}")
+                        if (resp.code == 404) return@use
+                        return@withContext Result.failure(lastError!!)
                     }
+                    val arr = JSONObject(raw).optJSONArray("data") ?: JSONArray()
+                    val excluded = listOf("embedding", "whisper", "tts", "dall-e", "moderation", "audio", "realtime", "sora", "babbage", "davinci")
+                    val freeIds = mutableSetOf<String>()
+                    val names = mutableListOf<String>()
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val id = obj.optString("id").trim()
+                        if (id.isBlank()) continue
+                        if (excluded.any { id.contains(it, ignoreCase = true) }) continue
+                        val pricing = obj.optJSONObject("pricing")
+                        val promptPrice = pricing?.optString("prompt")?.toDoubleOrNull()
+                        val compPrice = pricing?.optString("completion")?.toDoubleOrNull()
+                        if (id.endsWith(":free", ignoreCase = true) || (promptPrice == 0.0 && compPrice == 0.0)) {
+                            freeIds.add(id)
+                        }
+                        names.add(id)
+                    }
+                    val prioritized = names.distinct().sortedWith(
+                        compareBy<String>(
+                            { if (it in freeIds) 0 else 1 },
+                            { id ->
+                                when {
+                                    id.endsWith(":free", ignoreCase = true) -> 0
+                                    id.contains("gpt-4.1-mini") || id.contains("gpt-4o-mini") -> 1
+                                    id.contains("gemini") && id.contains("flash") -> 2
+                                    id.contains("deepseek") || id.contains("qwen") -> 3
+                                    id.contains("llama-3.3") || id.contains("llama-3.1") -> 4
+                                    id.contains("gpt-4.1") || id.contains("gpt-4o") -> 5
+                                    id.contains("claude") -> 6
+                                    else -> 7
+                                }
+                            },
+                            { it.lowercase() }
+                        )
+                    )
+                    return@withContext Result.success(prioritized.take(250))
                 }
-                Result.success(prioritized.take(40))
+            } catch (e: Exception) {
+                lastError = e
             }
-        } catch (e: Exception) {
-            Result.failure(e)
         }
+        Result.failure(lastError ?: RuntimeException("Could not fetch models from $rawBase"))
     }
 
     suspend fun fetchAnthropicModels(baseUrl: String, apiKey: String): Result<List<String>> = withContext(Dispatchers.IO) {
@@ -279,9 +309,10 @@ class AiClient {
             return@withContext Result.failure(IllegalArgumentException("URL must start with http:// or https://"))
         }
         val cleanKey = apiKey.trim()
+        val url = if (base.endsWith("/v1")) "$base/models" else "$base/v1/models"
         try {
             val req = Request.Builder()
-                .url("$base/models")
+                .url(url)
                 .addHeader("x-api-key", cleanKey)
                 .addHeader("anthropic-version", "2023-06-01")
                 .get()
@@ -297,7 +328,7 @@ class AiClient {
                     val id = arr.optJSONObject(i)?.optString("id")?.trim().orEmpty()
                     if (id.isNotBlank()) names.add(id)
                 }
-                Result.success(names.distinct().take(30))
+                Result.success(names.distinct().take(100))
             }
         } catch (e: Exception) {
             Result.failure(e)

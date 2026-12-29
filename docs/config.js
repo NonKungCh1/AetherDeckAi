@@ -16,12 +16,12 @@ window.AETHERDECK_CONFIG = {
   androidMinSdk: "Android 7.0+ (API 24)",
   apkFileName: "AetherDeckAi-2.3.1-bata.apk",
   // Optional SHA-256 generated from the current local build; live GitHub Releases override this automatically.
-  fallbackApkSha256: "1a4e7242c7950d13e9e3dd97b8f3e59c7a9780aef7f504b62d8458f3fe4e4497",
+  fallbackApkSha256: "8b9dd7ea397df44b2a5f4aea9887aff6d6d1794477c75375c6345c24d6857574",
   // Relative path used only if you host an APK directly inside docs/downloads/
   localApkPath: "./downloads/AetherDeckAi-2.3.1-bata.apk",
   desktopVersion: "1.0.1-bata",
   desktopExeFileName: "AetherDeckAi-Desktop-1.0.1-bata.exe",
-  fallbackDesktopExeSha256: "",
+  fallbackDesktopExeSha256: "09f88286c753240062a21081f0837939966745e783972a80c56c864342fba6ea",
   localDesktopExePath: "./downloads/AetherDeckAi-Desktop-1.0.1-bata.zip",
   highlights: [
     "Multi-Provider AI (OpenAI, Gemini, DeepSeek, Grok, Qwen, Kimi, Opencode, Antigravity, Ollama)",

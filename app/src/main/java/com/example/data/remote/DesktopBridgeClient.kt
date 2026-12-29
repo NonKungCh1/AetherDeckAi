@@ -6,7 +6,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -19,10 +21,22 @@ data class DesktopHealthStatus(
     val error: String? = null
 )
 
+data class SyncedProviderPayload(
+    val id: String,
+    val name: String,
+    val providerType: String,
+    val baseUrl: String,
+    val defaultModel: String,
+    val models: List<String>,
+    val apiKey: String? = null
+)
+
 object DesktopBridgeClient {
+    private const val DEFAULT_PORT = 4789
+
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
@@ -33,7 +47,16 @@ object DesktopBridgeClient {
         if (!clean.startsWith("http://", true) && !clean.startsWith("https://", true)) {
             clean = "http://$clean"
         }
-        return clean.trimEnd('/')
+        return runCatching {
+            val uri = URI(clean)
+            val host = uri.host
+            if (!host.isNullOrBlank() && uri.port == -1 && uri.scheme.equals("http", true)) {
+                val path = uri.rawPath.orEmpty().trimEnd('/')
+                "http://$host:$DEFAULT_PORT$path"
+            } else {
+                clean.trimEnd('/')
+            }
+        }.getOrDefault(clean.trimEnd('/'))
     }
 
     suspend fun checkStatus(
@@ -44,6 +67,9 @@ object DesktopBridgeClient {
         val base = normalizeUrl(baseUrl)
         if (base.isBlank()) {
             return@withContext DesktopHealthStatus(false, "", "", false, "", "ยังไม่ได้กรอก URL ของคอม")
+        }
+        if (token.isBlank()) {
+            return@withContext DesktopHealthStatus(false, "", "", false, "", "กรุณาใส่ Pairing Token (ad_...) จากโปรแกรมคอม")
         }
         runCatching {
             val req = Request.Builder()
@@ -71,7 +97,67 @@ object DesktopBridgeClient {
                 )
             }
         }.getOrElse { e ->
-            DesktopHealthStatus(false, "", "", false, "", e.localizedMessage ?: "เชื่อมต่อไม่สำเร็จ")
+            val msg = e.localizedMessage ?: "เชื่อมต่อไม่สำเร็จ"
+            val friendly = when {
+                msg.contains("failed to connect", true) || msg.contains("timeout", true) || msg.contains("refused", true) ->
+                    "ต่อไม่ถึง $base — ตรวจว่าเปิดโปรแกรมคอมแล้ว, มือถืออยู่ Wi-Fi เดียวกัน, และเปิดพอร์ต 4789 ใน Windows Firewall"
+                else -> msg
+            }
+            DesktopHealthStatus(false, "", "", false, "", friendly)
+        }
+    }
+
+    suspend fun pushAiSync(
+        baseUrl: String,
+        token: String,
+        accountEmail: String,
+        activeProviderId: String,
+        activeModelId: String,
+        providers: List<SyncedProviderPayload>
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        val base = normalizeUrl(baseUrl)
+        if (base.isBlank() || token.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("ยังไม่ได้ตั้งค่า PC Companion"))
+        }
+        runCatching {
+            val provArray = JSONArray()
+            providers.forEach { p ->
+                val obj = JSONObject()
+                    .put("id", p.id)
+                    .put("name", p.name)
+                    .put("providerType", p.providerType)
+                    .put("baseUrl", p.baseUrl)
+                    .put("defaultModel", p.defaultModel)
+                    .put("models", JSONArray(p.models.distinct().take(250)))
+                if (!p.apiKey.isNullOrBlank()) {
+                    obj.put("apiKey", p.apiKey.trim())
+                }
+                provArray.put(obj)
+            }
+            val payload = JSONObject()
+                .put("activeProviderId", activeProviderId)
+                .put("activeModelId", activeModelId)
+                .put("providers", provArray)
+
+            val req = Request.Builder()
+                .url("$base/api/sync/ai")
+                .addHeader("Authorization", "Bearer ${token.trim()}")
+                .apply {
+                    if (accountEmail.isNotBlank()) addHeader("X-AetherDeck-Account", accountEmail.trim())
+                }
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .build()
+
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val err = runCatching { JSONObject(raw).optString("error") }.getOrNull().orEmpty()
+                        .ifBlank { "HTTP ${resp.code}" }
+                    error(err)
+                }
+                val totalModels = runCatching { JSONObject(raw).optInt("modelCount", 0) }.getOrDefault(0)
+                totalModels
+            }
         }
     }
 
@@ -87,9 +173,10 @@ object DesktopBridgeClient {
             return@withContext Result.failure(IllegalStateException("Desktop Bridge URL or Pairing Token is missing"))
         }
         runCatching {
-            val reqBuilder = when (action.lowercase()) {
+            val act = action.trim().lowercase()
+            val reqBuilder = when (act) {
                 "search_files" -> {
-                    val q = URLEncoder.encode(args.optString("query"), "UTF-8")
+                    val q = URLEncoder.encode(args.optString("query").ifBlank { args.optString("q") }, "UTF-8")
                     Request.Builder().url("$base/api/files/search?q=$q").get()
                 }
                 "read_file" -> {
@@ -109,11 +196,11 @@ object DesktopBridgeClient {
                         .post(body.toString().toRequestBody(jsonMedia))
                 }
                 "open_app" -> {
-                    val body = JSONObject().put("app", args.optString("app"))
+                    val body = JSONObject().put("app", args.optString("app").ifBlank { args.optString("name") })
                     Request.Builder().url("$base/api/open-app")
                         .post(body.toString().toRequestBody(jsonMedia))
                 }
-                "browser" -> {
+                "browser", "browser_command" -> {
                     Request.Builder().url("$base/api/browser/command")
                         .post(args.toString().toRequestBody(jsonMedia))
                 }

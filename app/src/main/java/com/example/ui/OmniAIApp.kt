@@ -674,7 +674,8 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         desktopBridgeStatus = desktopBridgeStatus,
                                         hasDesktopBridgeToken = viewModel.getDesktopBridgeToken().isNotBlank(),
                                         onSaveDesktopBridge = viewModel::saveDesktopBridgeConfig,
-                                        onTestDesktopBridge = { viewModel.testDesktopBridge() }
+                                        onTestDesktopBridge = { viewModel.testDesktopBridge() },
+                                        onSyncAiToDesktop = { includeKey -> viewModel.syncAiModelsToDesktop(includeKey) }
                                     )
                                 }
                     }

@@ -256,7 +256,10 @@ internal fun McpServerCard(
                 McpCatalogMonogramIcon(
                     monogram = catalogMatch.monogram,
                     accentHex = catalogMatch.accentHex,
-                    sizeDp = 44
+                    sizeDp = 44,
+                    presetType = catalogMatch.presetType,
+                    category = catalogMatch.category,
+                    name = catalogMatch.name
                 )
             } else {
                 Surface(

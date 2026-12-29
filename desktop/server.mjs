@@ -5,7 +5,7 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { MCP_PRESETS } from "./mcp-catalog.mjs";
+import { MCP_PRESETS, MCP_CATEGORIES } from "./mcp-catalog.mjs";
 
 export const VERSION = "1.0.1-bata";
 const PORT = Number(process.env.PORT || 4789);
@@ -14,6 +14,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const CONFIG_DIR = path.join(os.homedir(), ".aetherdeck");
 const CONFIG_PATH = path.join(CONFIG_DIR, "config.json");
 const CONV_PATH = path.join(CONFIG_DIR, "conversations.json");
+const ACCOUNTS_PATH = path.join(CONFIG_DIR, "accounts.json");
 const LOG_PATH = path.join(CONFIG_DIR, "desktop.log");
 
 export function writeLog(message) {
@@ -36,8 +37,15 @@ function ensureConfig() {
       if (parsed.pairingToken && Array.isArray(parsed.workspaceRoots)) {
         if (!Array.isArray(parsed.mcpServers)) parsed.mcpServers = [];
         if (!Array.isArray(parsed.skills)) parsed.skills = [];
+        if (!Array.isArray(parsed.syncedProviders)) parsed.syncedProviders = [];
+        if (typeof parsed.syncedActiveProviderId !== "string") parsed.syncedActiveProviderId = "";
+        if (typeof parsed.syncedActiveModelId !== "string") parsed.syncedActiveModelId = "";
+        if (typeof parsed.syncedAt !== "number") parsed.syncedAt = 0;
         if (typeof parsed.displayName !== "string") parsed.displayName = "";
         if (typeof parsed.updateSourceUrl !== "string") parsed.updateSourceUrl = "";
+        if (!parsed.ai || typeof parsed.ai !== "object") {
+          parsed.ai = { provider: "ollama", baseUrl: "http://127.0.0.1:11434", model: "qwen2.5-coder:7b", apiKey: "" };
+        }
         return parsed;
       }
     } catch { /* regenerate */ }
@@ -54,6 +62,10 @@ function ensureConfig() {
     customApps: {},
     mcpServers: [],
     skills: [],
+    syncedProviders: [],
+    syncedActiveProviderId: "",
+    syncedActiveModelId: "",
+    syncedAt: 0,
     ai: {
       provider: "ollama",
       baseUrl: "http://127.0.0.1:11434",
@@ -68,6 +80,136 @@ function ensureConfig() {
 let config = ensureConfig();
 function saveConfig() {
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2), "utf8");
+}
+
+function loadAccountsStore() {
+  try {
+    if (fs.existsSync(ACCOUNTS_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(ACCOUNTS_PATH, "utf8"));
+      if (parsed && typeof parsed.accounts === "object") {
+        return { accounts: parsed.accounts || {}, session: parsed.session || null };
+      }
+    }
+  } catch { /* regenerate */ }
+  return { accounts: {}, session: null };
+}
+
+let accountsStore = loadAccountsStore();
+function saveAccountsStore() {
+  fs.mkdirSync(CONFIG_DIR, { recursive: true });
+  fs.writeFileSync(ACCOUNTS_PATH, JSON.stringify(accountsStore, null, 2), "utf8");
+}
+
+function hashPassword(password, saltHex) {
+  return crypto.scryptSync(String(password), String(saltHex), 64).toString("hex");
+}
+
+function verifyPassword(password, saltHex, expectedHex) {
+  const actual = Buffer.from(hashPassword(password, saltHex), "hex");
+  const expected = Buffer.from(String(expectedHex || ""), "hex");
+  if (actual.length !== expected.length) return false;
+  return crypto.timingSafeEqual(actual, expected);
+}
+
+function getAuthSummary() {
+  const sess = accountsStore.session;
+  const valid = sess && sess.email && accountsStore.accounts[sess.email];
+  return {
+    loggedIn: Boolean(valid),
+    email: valid ? sess.email : "",
+    displayName: valid ? (accountsStore.accounts[sess.email].displayName || sess.displayName || "") : "",
+    accountCount: Object.keys(accountsStore.accounts).length
+  };
+}
+
+function normalizeEmail(raw) {
+  return String(raw || "").trim().toLowerCase();
+}
+
+function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+}
+
+const PROVIDER_DEFAULTS = {
+  ollama: { baseUrl: "http://127.0.0.1:11434", model: "qwen2.5-coder:7b" },
+  openrouter: { baseUrl: "https://openrouter.ai/api", model: "meta-llama/llama-3.3-70b-instruct:free" },
+  gemini: { baseUrl: "https://generativelanguage.googleapis.com", model: "gemini-2.5-flash" },
+  openai: { baseUrl: "https://api.openai.com", model: "gpt-4o-mini" },
+  groq: { baseUrl: "https://api.groq.com/openai", model: "llama-3.3-70b-versatile" },
+  deepseek: { baseUrl: "https://api.deepseek.com", model: "deepseek-chat" },
+  qwen: { baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode", model: "qwen-plus" },
+  kimi: { baseUrl: "https://api.moonshot.cn", model: "moonshot-v1-8k" },
+  grok: { baseUrl: "https://api.x.ai", model: "grok-2-latest" },
+  anthropic: { baseUrl: "https://api.anthropic.com", model: "claude-3-5-sonnet-latest" },
+  custom: { baseUrl: "", model: "" }
+};
+
+function normalizeProviderType(raw) {
+  const p = String(raw || "").trim().toLowerCase();
+  if (p.includes("gemini") || p.includes("google")) return "gemini";
+  if (p.includes("openrouter")) return "openrouter";
+  if (p.includes("groq")) return "groq";
+  if (p.includes("deepseek")) return "deepseek";
+  if (p.includes("qwen") || p.includes("dashscope")) return "qwen";
+  if (p.includes("kimi") || p.includes("moonshot")) return "kimi";
+  if (p.includes("grok") || p === "xai") return "grok";
+  if (p.includes("anthropic") || p.includes("claude")) return "anthropic";
+  if (p.includes("ollama")) return "ollama";
+  if (p.includes("openai")) return "openai";
+  return p || "custom";
+}
+
+function defaultBaseUrlForProvider(provider) {
+  const key = normalizeProviderType(provider);
+  return (PROVIDER_DEFAULTS[key] && PROVIDER_DEFAULTS[key].baseUrl) || "https://api.openai.com";
+}
+
+function isFreeModelEntry(id, provider, pricing) {
+  const low = String(id || "").toLowerCase();
+  if (provider === "ollama") return true;
+  if (low.includes(":free") || low.includes("(free)") || low.endsWith("-free")) return true;
+  if (pricing && typeof pricing === "object") {
+    const prompt = Number(pricing.prompt);
+    const completion = Number(pricing.completion);
+    if (Number.isFinite(prompt) && Number.isFinite(completion) && prompt === 0 && completion === 0) return true;
+  }
+  if (provider === "gemini" && (low.includes("flash") || low.includes("gemma"))) return true;
+  if (provider === "groq" && (low.includes("llama") || low.includes("gemma") || low.includes("qwen") || low.includes("mixtral"))) return true;
+  return false;
+}
+
+function sanitizeSyncedProvider(p) {
+  const providerType = normalizeProviderType(p.providerType || p.provider || p.name);
+  const models = Array.isArray(p.models)
+    ? [...new Set(p.models.map((m) => String(m || "").trim()).filter(Boolean))].slice(0, 250)
+    : [];
+  const hasKey = Boolean(p.apiKey && String(p.apiKey).trim().length > 0);
+  return {
+    id: String(p.id || providerType),
+    name: String(p.name || providerType),
+    providerType,
+    baseUrl: String(p.baseUrl || defaultBaseUrlForProvider(providerType)).trim().replace(/\/+$/, ""),
+    defaultModel: String(p.defaultModel || models[0] || "").trim(),
+    models,
+    modelDetails: models.map((id) => ({ id, isFree: isFreeModelEntry(id, providerType, null) })),
+    hasApiKey: hasKey
+  };
+}
+
+function getSyncedModelCount() {
+  return (config.syncedProviders || []).reduce((acc, p) => acc + (Array.isArray(p.models) ? p.models.length : 0), 0);
+}
+
+function getAiSummary() {
+  const ai = config.ai || {};
+  const key = String(ai.apiKey || "");
+  return {
+    provider: normalizeProviderType(ai.provider || "ollama"),
+    baseUrl: ai.baseUrl || defaultBaseUrlForProvider(ai.provider || "ollama"),
+    model: ai.model || "qwen2.5-coder:7b",
+    hasApiKey: key.length > 0,
+    apiKeyPreview: key.length > 6 ? `${key.slice(0, 3)}...${key.slice(-4)}` : (key ? "***" : "")
+  };
 }
 
 function loadConversations() {
@@ -431,6 +573,13 @@ function getStatusSnapshot(includeToken = false) {
     version: VERSION,
     accountEmail: config.accountEmail,
     displayName: config.displayName || "",
+    auth: getAuthSummary(),
+    ai: getAiSummary(),
+    syncedProviders: (config.syncedProviders || []).map(sanitizeSyncedProvider),
+    syncedActiveProviderId: config.syncedActiveProviderId || "",
+    syncedActiveModelId: config.syncedActiveModelId || "",
+    syncedAt: config.syncedAt || 0,
+    syncedModelCount: getSyncedModelCount(),
     updateSourceUrl: config.updateSourceUrl || "",
     workspaceRoots: config.workspaceRoots,
     lanUrls: getLanUrls(),
@@ -560,15 +709,41 @@ async function runAiChat(body) {
       const d = await r.json();
       return String(d?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "");
     }
-    const defaultBase =
-      provider === "deepseek" ? "https://api.deepseek.com" :
-      provider === "openrouter" ? "https://openrouter.ai/api" :
-      "https://api.openai.com";
-    const rootUrl = baseUrl || defaultBase;
-    const endpoint = rootUrl.endsWith("/v1") ? `${rootUrl}/chat/completions` : `${rootUrl}/v1/chat/completions`;
+    if (provider === "anthropic") {
+      const sys = msgs.find((m) => m.role === "system")?.content || "";
+      const anthMsgs = msgs.filter((m) => m.role !== "system");
+      const rootUrl = (baseUrl || "https://api.anthropic.com").replace(/\/+$/, "");
+      const endpoint = rootUrl.endsWith("/v1") ? `${rootUrl}/messages` : `${rootUrl}/v1/messages`;
+      const r = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": apiKey,
+          "anthropic-version": "2023-06-01"
+        },
+        body: JSON.stringify({ model, max_tokens: 4096, system: sys, messages: anthMsgs })
+      });
+      if (!r.ok) {
+        const t = await r.text().catch(() => "");
+        throw new Error(`Anthropic error HTTP ${r.status}: ${t.slice(0, 220)}`);
+      }
+      const d = await r.json();
+      return String(Array.isArray(d?.content) ? d.content.map((c) => c.text || "").join("") : "");
+    }
+    const rootUrl = (baseUrl || defaultBaseUrlForProvider(provider)).replace(/\/+$/, "");
+    const endpoint = rootUrl.endsWith("/chat/completions")
+      ? rootUrl
+      : (rootUrl.endsWith("/v1") || rootUrl.endsWith("/v1beta/openai")
+          ? `${rootUrl}/chat/completions`
+          : `${rootUrl}/v1/chat/completions`);
+    const headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
+    if (provider === "openrouter") {
+      headers["HTTP-Referer"] = "https://github.com/NonKungCh";
+      headers["X-Title"] = "AetherDeckAi Desktop";
+    }
     const r = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      headers,
       body: JSON.stringify({ model, messages: msgs, temperature: 0.3 })
     });
     if (!r.ok) {
@@ -694,8 +869,53 @@ export async function handleLocalCall(action, payload = {}) {
       saveConversations();
       return { ok: true, conversations };
     }
+    case "auth:status":
+      return { ok: true, auth: getAuthSummary() };
+    case "auth:register": {
+      const email = normalizeEmail(payload.email);
+      const password = String(payload.password || "");
+      const displayName = String(payload.displayName || "").trim().slice(0, 40) || (email.split("@")[0] || "User");
+      if (!isValidEmail(email)) throw new Error("รูปแบบอีเมลไม่ถูกต้อง");
+      if (password.length < 6) throw new Error("รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร");
+      if (accountsStore.accounts[email]) throw new Error("อีเมลนี้ถูกสมัครใช้งานไว้แล้ว กรุณาเข้าสู่ระบบ");
+      const salt = crypto.randomBytes(16).toString("hex");
+      const hash = hashPassword(password, salt);
+      accountsStore.accounts[email] = { email, displayName, salt, hash, createdAt: Date.now() };
+      accountsStore.session = { email, displayName, loggedInAt: Date.now() };
+      saveAccountsStore();
+      config.accountEmail = email;
+      config.displayName = displayName;
+      saveConfig();
+      logAction("auth_register", `Registered ${email}`);
+      return { ok: true, auth: getAuthSummary(), status: getStatusSnapshot(true) };
+    }
+    case "auth:login": {
+      const email = normalizeEmail(payload.email);
+      const password = String(payload.password || "");
+      if (!isValidEmail(email)) throw new Error("กรุณากรอกอีเมลให้ถูกต้อง");
+      const record = accountsStore.accounts[email];
+      if (!record || !verifyPassword(password, record.salt, record.hash)) {
+        throw new Error("อีเมลหรือรหัสผ่านไม่ถูกต้อง");
+      }
+      accountsStore.session = { email, displayName: record.displayName || "", loggedInAt: Date.now() };
+      saveAccountsStore();
+      config.accountEmail = email;
+      if (record.displayName) config.displayName = record.displayName;
+      saveConfig();
+      logAction("auth_login", `Signed in ${email}`);
+      return { ok: true, auth: getAuthSummary(), status: getStatusSnapshot(true) };
+    }
+    case "auth:logout": {
+      const prevEmail = accountsStore.session?.email || "";
+      accountsStore.session = null;
+      saveAccountsStore();
+      config.accountEmail = "";
+      saveConfig();
+      logAction("auth_logout", prevEmail ? `Signed out ${prevEmail}` : "Signed out");
+      return { ok: true, auth: getAuthSummary(), status: getStatusSnapshot(true) };
+    }
     case "mcp:list":
-      return { ok: true, servers: config.mcpServers.map(sanitizeMcpServer), presets: MCP_PRESETS };
+      return { ok: true, servers: config.mcpServers.map(sanitizeMcpServer), presets: MCP_PRESETS, categories: MCP_CATEGORIES };
     case "mcp:save": {
       const name = String(payload.name || "").trim();
       const endpointUrl = String(payload.endpointUrl || "").trim();
@@ -888,36 +1108,185 @@ export async function handleLocalCall(action, payload = {}) {
       logAction("browser_cmd", `${cmdAction} ${payload.url || payload.selector || ""}`.trim());
       return { ok: true, result };
     }
-    case "ai:getConfig": {
-      const ai = config.ai || {};
-      const key = String(ai.apiKey || "");
-      return {
-        ok: true,
-        provider: ai.provider || "ollama",
-        baseUrl: ai.baseUrl || "http://127.0.0.1:11434",
-        model: ai.model || "qwen2.5-coder:7b",
-        hasApiKey: key.length > 0,
-        apiKeyPreview: key.length > 6 ? `${key.slice(0, 3)}...${key.slice(-4)}` : (key ? "***" : "")
-      };
-    }
+    case "ai:getConfig":
+      return { ok: true, ...getAiSummary() };
     case "ai:saveConfig": {
       const prev = config.ai || {};
-      const provider = String(payload.provider || prev.provider || "ollama").trim().toLowerCase();
-      const baseUrl = String(payload.baseUrl || prev.baseUrl || "").trim().replace(/\/+$/, "");
-      const model = String(payload.model || prev.model || "").trim();
+      const provider = normalizeProviderType(payload.provider || prev.provider || "ollama");
+      const baseUrl = String(payload.baseUrl ?? prev.baseUrl ?? defaultBaseUrlForProvider(provider)).trim().replace(/\/+$/, "");
+      const model = String(payload.model ?? prev.model ?? "").trim();
       const apiKey = payload.clearApiKey
         ? ""
         : (typeof payload.apiKey === "string" && payload.apiKey.trim() ? payload.apiKey.trim() : (prev.apiKey || ""));
       config.ai = { provider, baseUrl, model, apiKey };
       saveConfig();
       logAction("ai_config", `Updated provider=${provider}, model=${model}`);
-      return { ok: true, provider, baseUrl, model, hasApiKey: Boolean(apiKey) };
+      return { ok: true, ...getAiSummary() };
+    }
+    case "ai:selectModel": {
+      const model = String(payload.model || "").trim();
+      if (!model) throw new Error("กรุณาเลือกโมเดล");
+      const prev = config.ai || {};
+      let nextProvider = normalizeProviderType(payload.provider || prev.provider || "ollama");
+      let nextBaseUrl = String(payload.baseUrl || prev.baseUrl || defaultBaseUrlForProvider(nextProvider)).trim().replace(/\/+$/, "");
+      let nextApiKey = prev.apiKey || "";
+      if (payload.providerId) {
+        const synced = (config.syncedProviders || []).find((p) => p.id === payload.providerId);
+        if (synced) {
+          nextProvider = normalizeProviderType(synced.providerType);
+          nextBaseUrl = String(synced.baseUrl || defaultBaseUrlForProvider(nextProvider)).trim().replace(/\/+$/, "");
+          if (synced.apiKey && String(synced.apiKey).trim()) nextApiKey = String(synced.apiKey).trim();
+          else if (nextProvider === "ollama") nextApiKey = "";
+          config.syncedActiveProviderId = synced.id;
+          config.syncedActiveModelId = model;
+        }
+      }
+      config.ai = { provider: nextProvider, baseUrl: nextBaseUrl, model, apiKey: nextApiKey };
+      saveConfig();
+      logAction("ai_select", `${nextProvider} · ${model}`);
+      return { ok: true, ...getAiSummary(), status: getStatusSnapshot(true) };
+    }
+    case "ai:fetchModels": {
+      const res = await fetchLiveModels(payload);
+      return res;
+    }
+    case "ai:syncApply": {
+      return applyMobileAiSync(payload);
     }
     case "ai:chat":
       return runAiChat(payload);
     default:
       throw new Error(`Unknown IPC action: ${action}`);
   }
+}
+
+function applyMobileAiSync(payload) {
+  const incoming = Array.isArray(payload?.providers) ? payload.providers.slice(0, 40) : [];
+  if (incoming.length === 0) throw new Error("ไม่มีรายการโมเดลหรือ Provider จากมือถือ");
+  const prevById = new Map((config.syncedProviders || []).map((p) => [p.id, p]));
+  const merged = incoming.map((raw) => {
+    const id = String(raw.id || "").trim() || String(raw.name || "provider").toLowerCase().replace(/[^a-z0-9_-]/g, "_");
+    const prev = prevById.get(id);
+    const providerType = normalizeProviderType(raw.providerType || raw.provider || raw.name);
+    const models = Array.isArray(raw.models)
+      ? [...new Set(raw.models.map((m) => String(m || "").trim()).filter(Boolean))].slice(0, 250)
+      : [];
+    const incomingKey = typeof raw.apiKey === "string" ? raw.apiKey.trim() : "";
+    const apiKey = incomingKey || (prev?.apiKey || "");
+    return {
+      id,
+      name: String(raw.name || providerType).slice(0, 80),
+      providerType,
+      baseUrl: String(raw.baseUrl || defaultBaseUrlForProvider(providerType)).trim().replace(/\/+$/, ""),
+      defaultModel: String(raw.defaultModel || models[0] || "").trim(),
+      models,
+      apiKey
+    };
+  });
+  config.syncedProviders = merged;
+  config.syncedActiveProviderId = String(payload.activeProviderId || merged[0]?.id || "");
+  config.syncedActiveModelId = String(payload.activeModelId || "");
+  config.syncedAt = Date.now();
+
+  const activeSynced = merged.find((p) => p.id === config.syncedActiveProviderId) || merged[0];
+  if (activeSynced) {
+    const chosenModel = config.syncedActiveModelId || activeSynced.defaultModel || activeSynced.models[0] || config.ai.model;
+    const prevKey = config.ai?.provider === activeSynced.providerType ? (config.ai?.apiKey || "") : "";
+    config.ai = {
+      provider: activeSynced.providerType,
+      baseUrl: activeSynced.baseUrl || defaultBaseUrlForProvider(activeSynced.providerType),
+      model: chosenModel,
+      apiKey: activeSynced.apiKey || prevKey
+    };
+  }
+  saveConfig();
+  const modelCount = getSyncedModelCount();
+  logAction("ai_sync", `Synced ${merged.length} providers / ${modelCount} models from mobile`);
+  return { ok: true, providerCount: merged.length, modelCount, syncedAt: config.syncedAt, ai: getAiSummary() };
+}
+
+async function fetchLiveModels(payload = {}) {
+  let provider = normalizeProviderType(payload.provider || config.ai?.provider || "ollama");
+  let baseUrl = String(payload.baseUrl || config.ai?.baseUrl || defaultBaseUrlForProvider(provider)).trim().replace(/\/+$/, "");
+  let apiKey = typeof payload.apiKey === "string" && payload.apiKey.trim() ? payload.apiKey.trim() : "";
+  const syncedMatch = payload.providerId ? (config.syncedProviders || []).find((p) => p.id === payload.providerId) : null;
+  if (syncedMatch) {
+    provider = normalizeProviderType(syncedMatch.providerType);
+    baseUrl = String(syncedMatch.baseUrl || defaultBaseUrlForProvider(provider)).trim().replace(/\/+$/, "");
+    if (!apiKey && syncedMatch.apiKey) apiKey = String(syncedMatch.apiKey).trim();
+  }
+  if (!apiKey && provider !== "ollama" && config.ai?.provider === provider) {
+    apiKey = String(config.ai?.apiKey || "").trim();
+  }
+  if (provider !== "ollama" && !apiKey) {
+    throw new Error(`กรุณาใส่ API Key สำหรับ ${provider} ก่อนดึงรายชื่อโมเดล`);
+  }
+  if (!isSafeHttpUrl(baseUrl)) {
+    throw new Error("Base URL ไม่ถูกต้อง (ต้องขึ้นต้นด้วย http:// หรือ https://)");
+  }
+
+  let models = [];
+  if (provider === "ollama") {
+    const resp = await fetch(`${baseUrl}/api/tags`);
+    if (!resp.ok) throw new Error(`Ollama HTTP ${resp.status}`);
+    const data = await resp.json();
+    models = (Array.isArray(data?.models) ? data.models : [])
+      .map((m) => ({ id: String(m.name || m.model || "").trim(), isFree: true }))
+      .filter((m) => m.id);
+  } else if (provider === "gemini") {
+    const resp = await fetch(`${baseUrl}/v1beta/models?pageSize=200&key=${encodeURIComponent(apiKey)}`);
+    if (!resp.ok) throw new Error(`Gemini HTTP ${resp.status}`);
+    const data = await resp.json();
+    models = (Array.isArray(data?.models) ? data.models : [])
+      .filter((m) => !Array.isArray(m.supportedGenerationMethods) || m.supportedGenerationMethods.includes("generateContent"))
+      .map((m) => String(m.name || "").replace(/^models\//, "").trim())
+      .filter(Boolean)
+      .slice(0, 150)
+      .map((id) => ({ id, isFree: isFreeModelEntry(id, "gemini", null) }));
+  } else if (provider === "anthropic") {
+    const endpoint = baseUrl.endsWith("/v1") ? `${baseUrl}/models` : `${baseUrl}/v1/models`;
+    const resp = await fetch(endpoint, {
+      headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }
+    });
+    if (!resp.ok) throw new Error(`Anthropic HTTP ${resp.status}`);
+    const data = await resp.json();
+    models = (Array.isArray(data?.data) ? data.data : [])
+      .map((m) => String(m.id || "").trim())
+      .filter(Boolean)
+      .slice(0, 100)
+      .map((id) => ({ id, isFree: false }));
+  } else {
+    const candidates = baseUrl.endsWith("/v1") || baseUrl.endsWith("/v1beta/openai")
+      ? [`${baseUrl}/models`]
+      : [`${baseUrl}/v1/models`, `${baseUrl}/models`];
+    let lastErr = null;
+    let data = null;
+    for (const url of candidates) {
+      try {
+        const resp = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` } });
+        if (resp.ok) { data = await resp.json(); break; }
+        lastErr = new Error(`${provider} HTTP ${resp.status}`);
+      } catch (e) { lastErr = e; }
+    }
+    if (!data) throw lastErr || new Error("ดึงรายชื่อโมเดลไม่สำเร็จ");
+    const rawList = Array.isArray(data?.data) ? data.data : (Array.isArray(data?.models) ? data.models : []);
+    models = rawList
+      .map((m) => {
+        const id = String(m.id || m.name || "").trim();
+        return { id, isFree: isFreeModelEntry(id, provider, m.pricing || null) };
+      })
+      .filter((m) => m.id)
+      .slice(0, 250);
+  }
+
+  models.sort((a, b) => (a.isFree === b.isFree ? a.id.localeCompare(b.id) : a.isFree ? -1 : 1));
+  if (syncedMatch) {
+    syncedMatch.models = models.map((m) => m.id);
+    saveConfig();
+  }
+  const freeCount = models.filter((m) => m.isFree).length;
+  logAction("ai_fetch_models", `${provider}: ${models.length} models (${freeCount} free)`);
+  return { ok: true, provider, baseUrl, models, freeCount };
 }
 
 function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
@@ -981,6 +1350,21 @@ export function startApiBridge() {
       const auth = isAuthorized(req);
       if (!auth.ok) { sendJson(res, 401, { ok: false, error: auth.reason }); return; }
       if (pathname === "/api/status" && req.method === "GET") { sendJson(res, 200, getStatusSnapshot(false)); return; }
+      if (pathname === "/api/sync/ai" && req.method === "GET") {
+        sendJson(res, 200, {
+          ok: true,
+          activeProviderId: config.syncedActiveProviderId || "",
+          activeModelId: config.syncedActiveModelId || "",
+          syncedAt: config.syncedAt || 0,
+          modelCount: getSyncedModelCount(),
+          providers: (config.syncedProviders || []).map(sanitizeSyncedProvider)
+        });
+        return;
+      }
+      if (pathname === "/api/sync/ai" && req.method === "POST") {
+        sendJson(res, 200, applyMobileAiSync(await readJsonBody(req, 4 * 1024 * 1024)));
+        return;
+      }
       if (pathname === "/api/files/search" && req.method === "GET") {
         sendJson(res, 200, await handleLocalCall("files:search", { q: urlObj.searchParams.get("q") || "", root: urlObj.searchParams.get("root") || "" })); return;
       }
