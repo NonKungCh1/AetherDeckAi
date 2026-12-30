@@ -13,6 +13,6 @@
     "downloadUrl": "./downloads/AetherDeckAi-Desktop-1.0.3-bata.zip",
     "pageUrl": "./",
     "notes": "AetherDeckAi Desktop 1.0.3-bata: One-click Google Sign-In via Firebase Auth (same account as mobile, zero OAuth Client ID setup), ALL 148 OpenCode models + full cross-provider catalog, and fixed NSIS 6-page Setup installer.",
-    "sizeBytes": 882981
+    "sizeBytes": 883545
   }
 }

@@ -250,6 +250,10 @@ function renderFirebaseGooglePageHtml(stateToken) {
     .status.ok{display:block;background:rgba(16,185,129,.14);border:1px solid rgba(52,211,153,.35);color:#6ee7b7}
     .status.err{display:block;background:rgba(239,68,68,.14);border:1px solid rgba(248,113,113,.35);color:#fca5a5}
     .status.info{display:block;background:rgba(139,92,246,.14);border:1px solid rgba(167,139,250,.35);color:#ddd6fe}
+    .help{margin-top:12px;display:none;text-align:left;padding:12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);font-size:12.5px;line-height:1.55;color:rgba(226,232,240,.88)}
+    .help.show{display:block}
+    .help code{background:rgba(139,92,246,.25);padding:2px 6px;border-radius:6px;color:#e9d5ff;font-weight:600}
+    .help a{display:inline-block;margin-top:10px;padding:8px 12px;border-radius:9px;background:#7c3aed;color:#fff;text-decoration:none;font-weight:600;font-size:12.5px}
     .foot{margin-top:18px;font-size:11.5px;color:rgba(148,163,184,.72)}
   </style>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
@@ -269,6 +273,13 @@ function renderFirebaseGooglePageHtml(stateToken) {
       <span>เลือกบัญชี Google</span>
     </button>
     <div id="statusBox" class="status"></div>
+    <div id="domainHelpBox" class="help">
+      <div><strong>วิธีแก้ครั้งเดียว (ใช้ได้ตลอด):</strong></div>
+      <div>1. กดปุ่มด้านล่างเพื่อเปิดหน้า Firebase Authentication Settings</div>
+      <div>2. เลื่อนลงไปที่ <strong>Authorized domains</strong> แล้วกด <strong>Add domain</strong></div>
+      <div>3. พิมพ์ <code>localhost</code> แล้วกด <strong>Add</strong> จากนั้นกลับมาคลิกปุ่มเลือกบัญชี Google ด้านบนอีกครั้ง</div>
+      <a href="https://console.firebase.google.com/project/${escapeHtml(encodeURIComponent(fbCfg.projectId))}/authentication/settings" target="_blank" rel="noopener noreferrer">เปิด Firebase Console เพิ่ม localhost</a>
+    </div>
     <div class="foot">Firebase Auth · ${escapeHtml(fbCfg.projectId)}</div>
   </div>
   <script>
@@ -277,6 +288,7 @@ function renderFirebaseGooglePageHtml(stateToken) {
       var stateToken = ${safeStateJson};
       var btn = document.getElementById("googleBtn");
       var statusBox = document.getElementById("statusBox");
+      var helpBox = document.getElementById("domainHelpBox");
       function show(cls, msg){ statusBox.className = "status " + cls; statusBox.textContent = msg; }
       function mapErr(err){
         var code = (err && err.code) || "";
@@ -305,6 +317,7 @@ function renderFirebaseGooglePageHtml(stateToken) {
       provider.setCustomParameters({ prompt: "select_account" });
       btn.addEventListener("click", async function(){
         btn.disabled = true;
+        helpBox.classList.remove("show");
         show("info", "กำลังเปิดหน้าเลือกบัญชี Google...");
         try {
           var result = await firebase.auth().signInWithPopup(provider);
@@ -322,8 +335,13 @@ function renderFirebaseGooglePageHtml(stateToken) {
         } catch (err) {
           var msg = mapErr(err);
           show("err", msg);
+          if (err && err.code === "auth/unauthorized-domain") {
+            helpBox.classList.add("show");
+          }
           btn.disabled = false;
-          if (!err || err.code !== "auth/popup-blocked") await reportError(msg);
+          if (!err || (err.code !== "auth/popup-blocked" && err.code !== "auth/unauthorized-domain")) {
+            await reportError(msg);
+          }
         }
       });
     })();
