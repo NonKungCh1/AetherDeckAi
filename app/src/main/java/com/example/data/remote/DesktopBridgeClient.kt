@@ -218,6 +218,23 @@ object DesktopBridgeClient {
                     Request.Builder().url("$base/api/files/write")
                         .post(body.toString().toRequestBody(jsonMedia))
                 }
+                "zip_files", "zip" -> {
+                    val body = JSONObject()
+                        .put("sources", args.optJSONArray("sources") ?: JSONArray().apply {
+                            val single = args.optString("source").ifBlank { args.optString("path") }
+                            if (single.isNotBlank()) put(single)
+                        })
+                        .put("output", args.optString("output").ifBlank { args.optString("zipPath") })
+                    Request.Builder().url("$base/api/files/zip")
+                        .post(body.toString().toRequestBody(jsonMedia))
+                }
+                "unzip_file", "unzip", "extract_zip" -> {
+                    val body = JSONObject()
+                        .put("zipPath", args.optString("zipPath").ifBlank { args.optString("path") })
+                        .put("destDir", args.optString("destDir").ifBlank { args.optString("output") })
+                    Request.Builder().url("$base/api/files/unzip")
+                        .post(body.toString().toRequestBody(jsonMedia))
+                }
                 "open_url" -> {
                     val body = JSONObject().put("url", args.optString("url"))
                     Request.Builder().url("$base/api/open-url")

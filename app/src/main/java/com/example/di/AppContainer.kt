@@ -6,6 +6,7 @@ import com.example.data.local.AppPreferences
 import com.example.data.local.AttachmentManager
 import com.example.data.local.OmniDatabase
 import com.example.data.local.SecureKeyVault
+import com.example.data.local.ZipFileTool
 import com.example.data.remote.AiClient
 import com.example.data.remote.AppUpdateManager
 import com.example.data.remote.LinuxWorkspaceEngine
@@ -25,6 +26,7 @@ class AppContainer(context: Context) {
     val mcpClient: McpClient = McpClient()
     val linuxEngine: LinuxWorkspaceEngine = LinuxWorkspaceEngine(appContext)
     val attachmentManager: AttachmentManager = AttachmentManager(appContext)
+    val zipFileTool: ZipFileTool = ZipFileTool(appContext)
     val skillImporter: SkillImporter = SkillImporter(appContext)
     val appUpdateManager: AppUpdateManager = AppUpdateManager(appContext)
     val cloudSync: CloudSyncRepository = CloudSyncRepository(appContext, database, preferences, keyVault)

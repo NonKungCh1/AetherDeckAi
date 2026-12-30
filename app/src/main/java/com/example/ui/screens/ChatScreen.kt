@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
@@ -178,7 +179,9 @@ fun ChatScreen(
     desktopBridgeStatus: DesktopHealthStatus? = null,
     hasDesktopBridgeConfig: Boolean = false,
     onSetChatMode: (String) -> Unit = {},
-    onTestDesktopBridge: () -> Unit = {}
+    onTestDesktopBridge: () -> Unit = {},
+    activeWorkStatus: String = "",
+    activeWorkStartedAtMs: Long = 0L
 ) {
     val strings = LocalAppStrings.current
     val isThai = LocalAppLanguage.current.name == "TH"
@@ -465,6 +468,8 @@ fun ChatScreen(
                                 message = msg,
                                 isDark = isDark,
                                 isStreamingThis = isStreaming && msg.id == lastMsgId && msg.role == "assistant",
+                                activeWorkStatus = activeWorkStatus,
+                                activeWorkStartedAtMs = activeWorkStartedAtMs,
                                 onRunCodeInLinux = onRunCodeInLinux,
                                 onPreviewHtml = onPreviewHtml,
                                 onShowMessage = onShowMessage
@@ -1963,15 +1968,34 @@ private fun ChatBubbleMinimal(
     message: MessageEntity,
     isDark: Boolean,
     isStreamingThis: Boolean,
+    activeWorkStatus: String = "",
+    activeWorkStartedAtMs: Long = 0L,
     onRunCodeInLinux: (String, String) -> Unit,
     onPreviewHtml: (String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val strings = LocalAppStrings.current
     val isUser = message.role == "user"
-    Row(
+    var showStepDetail by remember(message.id) { mutableStateOf(false) }
+    var elapsedSec by remember(message.id, isStreamingThis, activeWorkStartedAtMs) {
+        mutableIntStateOf(
+            if (activeWorkStartedAtMs > 0L) ((System.currentTimeMillis() - activeWorkStartedAtMs) / 1000L).toInt().coerceAtLeast(1)
+            else 1
+        )
+    }
+
+    LaunchedEffect(isStreamingThis, activeWorkStartedAtMs) {
+        if (isStreamingThis && activeWorkStartedAtMs > 0L) {
+            while (true) {
+                elapsedSec = ((System.currentTimeMillis() - activeWorkStartedAtMs) / 1000L).toInt().coerceAtLeast(1)
+                kotlinx.coroutines.delay(1_000L)
+            }
+        }
+    }
+
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
     ) {
         Surface(
             shape = RoundedCornerShape(
@@ -2020,7 +2044,7 @@ private fun ChatBubbleMinimal(
                 }
                 if (message.content.isEmpty() && isStreamingThis) {
                     Text(
-                        text = strings.thinking,
+                        text = activeWorkStatus.ifBlank { strings.thinking },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2033,6 +2057,57 @@ private fun ChatBubbleMinimal(
                         onCopied = onShowMessage
                     )
                 }
+            }
+        }
+
+        // Under-message live status & "Worked for Xs" row (matching requested screenshot)
+        if (!isUser && (isStreamingThis || message.workedSeconds != null)) {
+            val mutedTint = if (isDark) Color(0xFF8B949E) else Color(0xFF64748B)
+            val labelText = if (isStreamingThis) {
+                "${activeWorkStatus.ifBlank { "กำลังคิด..." }} (${elapsedSec}s)"
+            } else {
+                "Worked for ${message.workedSeconds}s"
+            }
+            val hasDetails = !isStreamingThis && !message.statusSummary.isNullOrBlank()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .padding(start = 6.dp)
+                    .then(
+                        if (hasDetails) {
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { showStepDetail = !showStepDetail }
+                                .padding(horizontal = 4.dp, vertical = 12.dp)
+                        } else {
+                            Modifier.padding(top = 6.dp, start = 2.dp, bottom = 2.dp)
+                        }
+                    )
+                    .testTag(if (isStreamingThis) "msg_live_status" else "msg_worked_row")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.History,
+                    contentDescription = labelText,
+                    tint = mutedTint,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = labelText,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Normal
+                    ),
+                    color = mutedTint
+                )
+            }
+            if (hasDetails && showStepDetail) {
+                Text(
+                    text = message.statusSummary.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = mutedTint.copy(alpha = 0.85f),
+                    modifier = Modifier.padding(start = 26.dp, bottom = 4.dp)
+                )
             }
         }
     }

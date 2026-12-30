@@ -1,18 +1,18 @@
 {
   "appName": "AetherDeckAi",
-  "updatedAt": "2026-12-29",
+  "updatedAt": "2026-12-30",
   "android": {
     "version": "2.4.0-bata",
     "downloadUrl": "./downloads/AetherDeckAi-2.4.0-bata.apk",
     "pageUrl": "./",
-    "notes": "AetherDeckAi 2.4.0-bata for Android: Added ALL 148 OpenCode models (10 FREE models accurately badged), merged matching models across every provider (OpenAI, Anthropic, Gemini, Antigravity, DeepSeek, Grok, Qwen, Kimi) even when names overlap, stopped filtering out OpenCode audio/video/image/embed models, and preserved catalog models during API refresh.",
-    "sizeBytes": 31858808
+    "notes": "AetherDeckAi 2.4.0-bata for Android: Cross-device chat sync via Google/Firebase account, automatic account-based PC linking (no manual IP/Token needed), safe ZIP compress/extract AI tools, under-message live status & 'Worked for Xs' timer, and built-in zero-URL one-click updates.",
+    "sizeBytes": 32135535
   },
   "windows": {
     "version": "1.0.3-bata",
     "downloadUrl": "./downloads/AetherDeckAi-Desktop-1.0.3-bata.zip",
     "pageUrl": "./",
-    "notes": "AetherDeckAi Desktop 1.0.3-bata: One-click Google Sign-In via Firebase Auth (same account as mobile, zero OAuth Client ID setup), ALL 148 OpenCode models + full cross-provider catalog, and fixed NSIS 6-page Setup installer.",
-    "sizeBytes": 883545
+    "notes": "AetherDeckAi Desktop 1.0.3-bata: Cross-device chat sync & automatic account-based Mobile-to-PC linking via Firebase, safe pure-Node ZIP compress/extract AI tools, under-message live status & 'Worked for Xs' timer, and built-in zero-URL one-click updates.",
+    "sizeBytes": 895805
   }
 }

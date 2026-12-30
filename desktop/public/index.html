@@ -64,7 +64,10 @@
 
         <div class="sidebar-section-header">
           <span>Idle</span>
-          <button class="icon-btn xs" id="convFilterBtn" type="button" title="Filter / Reset search" aria-label="Filter conversations">⇅</button>
+          <div class="sidebar-header-actions">
+            <button class="icon-btn xs" id="syncConvsBtn" type="button" title="ซิงก์แชทกับมือถือ (Cloud)" aria-label="Sync conversations">↻</button>
+            <button class="icon-btn xs" id="convFilterBtn" type="button" title="Filter / Reset search" aria-label="Filter conversations">⇅</button>
+          </div>
         </div>
 
         <div class="conv-list" id="conversationList"></div>
@@ -345,18 +348,24 @@
           </label>
           <div class="future-feature-card mt-16">
             <div class="card-head">
-              <h4>App Updates (ดึงจากเว็บไซต์ / GitHub)</h4>
-              <span class="badge violet" id="desktopVersionBadge">v1.0.1-bata</span>
+              <h4>App Updates</h4>
+              <span class="badge violet" id="desktopVersionBadge">v1.0.3-bata</span>
             </div>
-            <label class="field">
-              <span>Update URL (updates.json) หรือ GitHub owner/repo</span>
-              <input id="settingUpdateUrl" type="text" placeholder="https://.../updates.json หรือ NonKungCh/AetherDeckAi" />
-            </label>
+            <p class="muted small">ตรวจสอบและอัปเดตเวอร์ชันใหม่ได้ทันทีโดยไม่ต้องวางลิงก์เว็บเอง</p>
             <div class="btn-row mt-12">
               <button class="btn-secondary sm" id="checkDesktopUpdateBtn" type="button">ตรวจสอบอัปเดต</button>
-              <button class="btn-primary sm hidden" id="openDesktopDownloadBtn" type="button">ดาวน์โหลดเวอร์ชันใหม่</button>
+              <button class="btn-primary sm hidden" id="openDesktopDownloadBtn" type="button">อัปเดตเลย</button>
             </div>
             <p class="muted small mt-12" id="desktopUpdateStatusText">ยังไม่ได้ตรวจสอบอัปเดต</p>
+            <button class="link-toggle-btn mt-12" id="updateAdvancedToggleBtn" type="button">
+              ⚙ ตั้งค่าขั้นสูง (กำหนดแหล่งอัปเดตเอง)
+            </button>
+            <div class="google-config-card hidden" id="updateAdvancedPane">
+              <label class="field">
+                <span>Update URL (updates.json) หรือ GitHub owner/repo</span>
+                <input id="settingUpdateUrl" type="text" placeholder="เว้นว่างเพื่อใช้แหล่งอัปเดตมาตรฐานในตัว" />
+              </label>
+            </div>
           </div>
           <div class="future-feature-card mt-16">
             <div class="future-badge">ฟีเจอร์ในอนาคต</div>
@@ -417,7 +426,17 @@
         <div class="settings-pane" id="settingsSyncPane">
           <div class="sync-block">
             <div class="card-head">
-              <h4>Pairing Token (สำหรับมือถือ & Browser Extension)</h4>
+              <h4>เชื่อมคอม &amp; ซิงก์แชทด้วยบัญชี (อัตโนมัติ)</h4>
+              <span class="cloud-sync-pill" id="cloudSyncAccountBadge">Offline</span>
+            </div>
+            <p class="muted small" id="cloudSyncStatusText">เข้าสู่ระบบด้วยบัญชี Google เดียวกับแอปมือถือ เพื่อให้คอมและมือถือเชื่อมกันและซิงก์แชทอัตโนมัติโดยไม่ต้องกรอก IP หรือ Token</p>
+            <div class="btn-row mt-8">
+              <button class="btn-primary sm" id="syncNowSettingsBtn" type="button">ซิงก์แชททันที</button>
+            </div>
+          </div>
+          <div class="sync-block mt-12">
+            <div class="card-head">
+              <h4>Pairing Token (สำรอง / Browser Extension)</h4>
               <div class="btn-row">
                 <button class="btn-secondary sm" id="copyTokenBtn" type="button">คัดลอก</button>
                 <button class="btn-secondary sm" id="rotateTokenBtn" type="button">สร้างใหม่</button>

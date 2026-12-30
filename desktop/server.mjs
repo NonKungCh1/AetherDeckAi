@@ -7,10 +7,14 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { MCP_PRESETS, MCP_CATEGORIES } from "./mcp-catalog.mjs";
 import { OPENCODE_ALL_MODELS, OPENCODE_FREE_MODEL_IDS, PROVIDER_CATALOG_LIST } from "./opencode-catalog.mjs";
+import { createZipArchive, extractZipArchive } from "./zip-utils.mjs";
 
 export const VERSION = "1.0.3-bata";
 const PORT = Number(process.env.PORT || 4789);
 const HOST = process.env.HOST || "0.0.0.0";
+const FIRESTORE_DB_ID = "ai-studio-android-omniai-3b92bcbd-7929-460d-ac30-83387d1b7c22";
+const DEFAULT_UPDATE_MANIFEST_URL = "https://nonkungch.github.io/AetherDeckAi/updates.json";
+const DEFAULT_GITHUB_REPO = "NonKungCh/AetherDeckAi";
 
 const CONFIG_DIR = path.join(os.homedir(), ".aetherdeck");
 const CONFIG_PATH = path.join(CONFIG_DIR, "config.json");
@@ -48,6 +52,12 @@ function ensureConfig() {
         if (!parsed.googleOAuth || typeof parsed.googleOAuth !== "object") {
           parsed.googleOAuth = { clientId: "", clientSecret: "" };
         }
+        if (!parsed.deviceId || typeof parsed.deviceId !== "string") {
+          parsed.deviceId = "pc_" + crypto.randomBytes(8).toString("hex");
+        }
+        if (!parsed.deviceName || typeof parsed.deviceName !== "string") {
+          parsed.deviceName = String(os.hostname() || "Windows PC").slice(0, 80);
+        }
         if (!parsed.ai || typeof parsed.ai !== "object") {
           parsed.ai = { provider: "ollama", baseUrl: "http://127.0.0.1:11434", model: "qwen2.5-coder:7b", apiKey: "" };
         }
@@ -59,6 +69,8 @@ function ensureConfig() {
     .filter((p) => fs.existsSync(p));
   const fresh = {
     version: VERSION,
+    deviceId: "pc_" + crypto.randomBytes(8).toString("hex"),
+    deviceName: String(os.hostname() || "Windows PC").slice(0, 80),
     accountEmail: "",
     displayName: "",
     updateSourceUrl: "",
@@ -322,10 +334,11 @@ function renderFirebaseGooglePageHtml(stateToken) {
         try {
           var result = await firebase.auth().signInWithPopup(provider);
           var idToken = await result.user.getIdToken(true);
+          var refreshToken = result.user.refreshToken || "";
           var resp = await fetch("/api/auth/firebase-callback", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ state: stateToken, idToken: idToken })
+            body: JSON.stringify({ state: stateToken, idToken: idToken, refreshToken: refreshToken })
           });
           var data = await resp.json().catch(function(){ return {}; });
           if (!resp.ok || !data.ok) {
@@ -371,6 +384,392 @@ async function verifyFirebaseIdToken(idToken) {
     displayName: String(u.displayName || email.split("@")[0] || "User").trim().slice(0, 40),
     picture: isSafeGoogleAvatar(u.photoUrl) ? String(u.photoUrl) : ""
   };
+}
+
+// --- Firestore REST Cloud Sync & Account-Based PC Presence ---
+const cloudSyncState = {
+  lastSyncAt: 0,
+  syncing: false,
+  error: "",
+  devicePublishedAt: 0
+};
+let cloudTimersStarted = false;
+
+function sanitizeDocId(raw, prefix = "id") {
+  const cleaned = String(raw || "").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
+  return cleaned || `${prefix}_${crypto.randomBytes(6).toString("hex")}`;
+}
+
+export function encodeFsValue(val) {
+  if (val === null || val === undefined) return { nullValue: null };
+  if (typeof val === "boolean") return { booleanValue: val };
+  if (typeof val === "number") {
+    if (!Number.isFinite(val)) return { integerValue: "0" };
+    if (Number.isInteger(val)) return { integerValue: String(val) };
+    return { doubleValue: val };
+  }
+  if (typeof val === "string") return { stringValue: val };
+  if (Array.isArray(val)) return { arrayValue: { values: val.map((item) => encodeFsValue(item)) } };
+  if (val instanceof Date) return { timestampValue: val.toISOString() };
+  if (typeof val === "object") {
+    const fields = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (v !== undefined) fields[k] = encodeFsValue(v);
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
+}
+
+export function decodeFsValue(v) {
+  if (!v || typeof v !== "object") return null;
+  if ("nullValue" in v) return null;
+  if ("booleanValue" in v) return Boolean(v.booleanValue);
+  if ("integerValue" in v) return Number(v.integerValue);
+  if ("doubleValue" in v) return Number(v.doubleValue);
+  if ("stringValue" in v) return String(v.stringValue);
+  if ("timestampValue" in v) return String(v.timestampValue);
+  if ("arrayValue" in v) {
+    return Array.isArray(v.arrayValue?.values) ? v.arrayValue.values.map(decodeFsValue) : [];
+  }
+  if ("mapValue" in v) {
+    const out = {};
+    const fields = v.mapValue?.fields || {};
+    for (const [k, fv] of Object.entries(fields)) out[k] = decodeFsValue(fv);
+    return out;
+  }
+  return null;
+}
+
+function getActiveFirebaseSession() {
+  const sess = accountsStore.session;
+  if (!sess || !sess.email) return null;
+  const rec = accountsStore.accounts[sess.email];
+  if (!rec) return null;
+  const uid = String(rec.firebaseUid || sess.firebaseUid || config.firebaseUid || "").trim();
+  const idToken = String(rec.firebaseIdToken || sess.firebaseIdToken || "").trim();
+  const refreshToken = String(rec.firebaseRefreshToken || sess.firebaseRefreshToken || "").trim();
+  const expiresAt = Number(rec.firebaseIdTokenExpiresAt || sess.firebaseIdTokenExpiresAt || 0);
+  if (!uid || (!idToken && !refreshToken)) return null;
+  return { email: sess.email, uid, idToken, refreshToken, expiresAt, record: rec };
+}
+
+function getCloudSyncSummary() {
+  const fbSess = getActiveFirebaseSession();
+  return {
+    enabled: Boolean(fbSess),
+    uid: fbSess ? fbSess.uid : "",
+    email: fbSess ? fbSess.email : "",
+    lastSyncAt: cloudSyncState.lastSyncAt || 0,
+    devicePublishedAt: cloudSyncState.devicePublishedAt || 0,
+    syncing: Boolean(cloudSyncState.syncing),
+    error: cloudSyncState.error || ""
+  };
+}
+
+async function ensureFreshFirebaseIdToken() {
+  const fbSess = getActiveFirebaseSession();
+  if (!fbSess) return null;
+  if (fbSess.idToken && fbSess.expiresAt > Date.now() + 60_000) {
+    return { uid: fbSess.uid, email: fbSess.email, idToken: fbSess.idToken };
+  }
+  if (!fbSess.refreshToken) {
+    return fbSess.idToken ? { uid: fbSess.uid, email: fbSess.email, idToken: fbSess.idToken } : null;
+  }
+  const fbCfg = getFirebaseWebConfig();
+  const body = new URLSearchParams({
+    grant_type: "refresh_token",
+    refresh_token: fbSess.refreshToken
+  });
+  const resp = await fetch(`https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(fbCfg.apiKey)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: body.toString()
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.id_token) {
+    throw new Error(`ต่ออายุโทเคนบัญชีไม่สำเร็จ (HTTP ${resp.status})`);
+  }
+  const expiresInSec = Number(data.expires_in || 3600);
+  const newExpiresAt = Date.now() + Math.max(300, expiresInSec - 300) * 1000;
+  fbSess.record.firebaseIdToken = String(data.id_token);
+  fbSess.record.firebaseIdTokenExpiresAt = newExpiresAt;
+  if (data.refresh_token) fbSess.record.firebaseRefreshToken = String(data.refresh_token);
+  if (accountsStore.session && accountsStore.session.email === fbSess.email) {
+    accountsStore.session.firebaseIdToken = String(data.id_token);
+    accountsStore.session.firebaseIdTokenExpiresAt = newExpiresAt;
+    if (data.refresh_token) accountsStore.session.firebaseRefreshToken = String(data.refresh_token);
+  }
+  saveAccountsStore();
+  return { uid: fbSess.uid, email: fbSess.email, idToken: String(data.id_token) };
+}
+
+function getFirestoreBaseUrl() {
+  const fbCfg = getFirebaseWebConfig();
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents`;
+}
+
+async function firestoreRequest(method, docPath, body = null, query = "") {
+  const auth = await ensureFreshFirebaseIdToken();
+  if (!auth) throw new Error("กรุณาเข้าสู่ระบบด้วย Google เพื่อใช้งาน Cloud Sync");
+  const cleanPath = String(docPath || "").replace(/^\/+/, "");
+  const url = `${getFirestoreBaseUrl()}/${cleanPath}${query ? `?${query}` : ""}`;
+  const headers = { Authorization: `Bearer ${auth.idToken}` };
+  const opts = { method, headers };
+  if (body !== null && method !== "GET" && method !== "DELETE") {
+    headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const resp = await fetch(url, opts);
+  if (resp.status === 404 && method === "GET") return null;
+  if (resp.status === 404 && method === "DELETE") return { deleted: false };
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    const msg = data?.error?.message || `Firestore HTTP ${resp.status}`;
+    throw new Error(String(msg).slice(0, 220));
+  }
+  return data;
+}
+
+function parseFsDoc(doc) {
+  if (!doc || !doc.name) return null;
+  const id = doc.name.split("/").pop() || "";
+  const out = { _id: id };
+  const fields = doc.fields || {};
+  for (const [k, v] of Object.entries(fields)) out[k] = decodeFsValue(v);
+  return out;
+}
+
+function buildDevicePayloadFields(uid, email) {
+  const lanUrls = getLanUrls().filter((u) => !u.includes("127.0.0.1") && !u.includes("localhost"));
+  const tunnelUrl = String(tunnelState.url || config.remoteUrl || "").trim();
+  return {
+    userId: encodeFsValue(uid),
+    deviceName: encodeFsValue(String(config.deviceName || os.hostname() || "Windows PC").slice(0, 80)),
+    platform: encodeFsValue(process.platform === "win32" ? "windows" : process.platform),
+    version: encodeFsValue(VERSION),
+    accountEmail: encodeFsValue(String(email || "").toLowerCase()),
+    lanUrls: encodeFsValue(lanUrls.slice(0, 10)),
+    tunnelUrl: encodeFsValue(tunnelUrl.slice(0, 300)),
+    pairingToken: encodeFsValue(String(config.pairingToken || "")),
+    extensionConnected: encodeFsValue(isExtensionConnected()),
+    lastSeenAt: { timestampValue: new Date().toISOString() }
+  };
+}
+
+async function publishDevicePresence() {
+  const fbSess = getActiveFirebaseSession();
+  if (!fbSess) return { ok: false, skipped: true };
+  try {
+    const deviceDocId = sanitizeDocId(config.deviceId, "pc");
+    if (config.deviceId !== deviceDocId) {
+      config.deviceId = deviceDocId;
+      saveConfig();
+    }
+    const fields = buildDevicePayloadFields(fbSess.uid, fbSess.email);
+    await firestoreRequest("PATCH", `users/${fbSess.uid}/devices/${deviceDocId}`, { fields });
+    cloudSyncState.devicePublishedAt = Date.now();
+    return { ok: true, deviceId: deviceDocId };
+  } catch (err) {
+    cloudSyncState.error = err?.message || "อัปเดตสถานะเครื่องไม่สำเร็จ";
+    return { ok: false, error: cloudSyncState.error };
+  }
+}
+
+async function removeDevicePresence() {
+  const fbSess = getActiveFirebaseSession();
+  if (!fbSess) return;
+  try {
+    const deviceDocId = sanitizeDocId(config.deviceId, "pc");
+    await firestoreRequest("DELETE", `users/${fbSess.uid}/devices/${deviceDocId}`);
+  } catch { /* best-effort */ }
+}
+
+function toIsoStringSafe(ts) {
+  if (typeof ts === "string" && ts.includes("T")) {
+    const d = new Date(ts);
+    if (!Number.isNaN(d.getTime())) return d.toISOString();
+  }
+  const num = Number(ts || 0);
+  if (Number.isFinite(num) && num > 0) return new Date(num).toISOString();
+  return new Date().toISOString();
+}
+
+function parseIsoMs(val) {
+  if (typeof val === "number" && Number.isFinite(val)) return val;
+  if (typeof val === "string") {
+    const ms = Date.parse(val);
+    if (!Number.isNaN(ms)) return ms;
+  }
+  return Date.now();
+}
+
+async function deleteCloudConversation(convId) {
+  const fbSess = getActiveFirebaseSession();
+  if (!fbSess || !convId) return;
+  try {
+    const safeConvId = sanitizeDocId(convId, "conv");
+    await firestoreRequest("DELETE", `users/${fbSess.uid}/conversations/${safeConvId}`);
+  } catch { /* best-effort */ }
+}
+
+async function syncConversationsWithCloud() {
+  const fbSess = getActiveFirebaseSession();
+  if (!fbSess) return { ok: false, error: "กรุณาเข้าสู่ระบบด้วย Google เพื่อซิงก์แชทระหว่างคอมและมือถือ", cloudSync: getCloudSyncSummary() };
+  if (cloudSyncState.syncing) return { ok: true, syncing: true, conversations, cloudSync: getCloudSyncSummary() };
+  cloudSyncState.syncing = true;
+  cloudSyncState.error = "";
+  try {
+    const uid = fbSess.uid;
+    // 1. Pull remote conversation headers
+    const remoteListRes = await firestoreRequest("GET", `users/${uid}/conversations`, null, "pageSize=60");
+    const remoteDocs = Array.isArray(remoteListRes?.documents) ? remoteListRes.documents.map(parseFsDoc).filter(Boolean) : [];
+    const remoteById = new Map(remoteDocs.map((d) => [d._id, d]));
+
+    // Ensure every local conversation has a sanitized Firestore-compatible ID
+    const localMap = new Map();
+    for (const c of conversations) {
+      if (!c || !c.id) continue;
+      const sid = sanitizeDocId(c.id, "conv");
+      c.id = sid;
+      localMap.set(sid, c);
+    }
+
+    // 2. Push local conversations & messages that are new or updated
+    for (const conv of localMap.values()) {
+      const remote = remoteById.get(conv.id);
+      const localUpdated = Number(conv.updatedAt || 0);
+      const remoteUpdated = remote ? parseIsoMs(remote.updatedAt) : 0;
+      const msgs = Array.isArray(conv.messages) ? conv.messages.slice(-80) : [];
+      if (!remote || localUpdated >= remoteUpdated || (conv._dirtyCloud === true)) {
+        const convFields = {
+          userId: encodeFsValue(uid),
+          title: encodeFsValue(String(conv.title || "New Conversation").slice(0, 120)),
+          mode: encodeFsValue(String(conv.mode || "SINGLE")),
+          isPinned: encodeFsValue(Boolean(conv.isPinned)),
+          isArchived: encodeFsValue(Boolean(conv.isArchived)),
+          createdAt: { timestampValue: toIsoStringSafe(conv.createdAt || conv.updatedAt) },
+          updatedAt: { timestampValue: toIsoStringSafe(conv.updatedAt) }
+        };
+        await firestoreRequest("PATCH", `users/${uid}/conversations/${conv.id}`, { fields: convFields });
+
+        for (let i = 0; i < msgs.length; i++) {
+          const m = msgs[i];
+          if (!m || m.isError || m.pending) continue;
+          const mId = sanitizeDocId(m.id || `${conv.id}_m_${i}`, "msg");
+          m.id = mId;
+          if (m._syncedCloud === true && remote) continue;
+          const msgFields = {
+            userId: encodeFsValue(uid),
+            conversationId: encodeFsValue(conv.id),
+            role: encodeFsValue(m.role === "assistant" ? "ASSISTANT" : (m.role === "system" ? "SYSTEM" : "USER")),
+            content: encodeFsValue(String(m.content || "").slice(0, 20000)),
+            createdAt: { timestampValue: toIsoStringSafe(m.createdAt || localUpdated + i) }
+          };
+          if (typeof m.workedSeconds === "number" && Number.isFinite(m.workedSeconds) && m.workedSeconds >= 0) {
+            msgFields.workedSeconds = { integerValue: String(Math.min(86400, Math.round(m.workedSeconds))) };
+          }
+          if (typeof m.statusSummary === "string" && m.statusSummary.trim()) {
+            msgFields.statusSummary = encodeFsValue(m.statusSummary.trim().slice(0, 300));
+          }
+          await firestoreRequest("PATCH", `users/${uid}/conversations/${conv.id}/messages/${mId}`, { fields: msgFields });
+          m._syncedCloud = true;
+        }
+        delete conv._dirtyCloud;
+      }
+    }
+
+    // 3. Pull remote conversations & messages that are newer or missing locally
+    for (const remote of remoteDocs) {
+      const convId = sanitizeDocId(remote._id, "conv");
+      const local = localMap.get(convId);
+      const remoteUpdated = parseIsoMs(remote.updatedAt);
+      const localUpdated = local ? Number(local.updatedAt || 0) : 0;
+      if (local && localUpdated > remoteUpdated) continue;
+
+      const remoteMsgRes = await firestoreRequest("GET", `users/${uid}/conversations/${convId}/messages`, null, "pageSize=120");
+      const remoteMsgs = (Array.isArray(remoteMsgRes?.documents) ? remoteMsgRes.documents.map(parseFsDoc).filter(Boolean) : [])
+        .map((rm) => {
+          const roleRaw = String(rm.role || "USER").toUpperCase();
+          const role = roleRaw === "ASSISTANT" ? "assistant" : (roleRaw === "SYSTEM" ? "system" : "user");
+          const msgObj = {
+            id: sanitizeDocId(rm._id, "msg"),
+            role,
+            content: String(rm.content || ""),
+            createdAt: parseIsoMs(rm.createdAt),
+            _syncedCloud: true
+          };
+          if (typeof rm.workedSeconds === "number" && Number.isFinite(rm.workedSeconds)) {
+            msgObj.workedSeconds = Math.round(rm.workedSeconds);
+          }
+          if (typeof rm.statusSummary === "string" && rm.statusSummary.trim()) {
+            msgObj.statusSummary = rm.statusSummary.trim();
+          }
+          return msgObj;
+        })
+        .sort((a, b) => a.createdAt - b.createdAt);
+
+      if (!local) {
+        if (remoteMsgs.length === 0 && !remote.title) continue;
+        const added = {
+          id: convId,
+          title: String(remote.title || "New Conversation").slice(0, 80),
+          mode: String(remote.mode || "SINGLE"),
+          messages: remoteMsgs,
+          createdAt: parseIsoMs(remote.createdAt),
+          updatedAt: remoteUpdated
+        };
+        localMap.set(convId, added);
+      } else {
+        const mergedById = new Map();
+        for (const lm of (Array.isArray(local.messages) ? local.messages : [])) {
+          const id = sanitizeDocId(lm.id, "msg");
+          lm.id = id;
+          mergedById.set(id, lm);
+        }
+        for (const rm of remoteMsgs) {
+          const existing = mergedById.get(rm.id);
+          if (!existing) mergedById.set(rm.id, rm);
+          else {
+            if (rm.workedSeconds !== undefined && existing.workedSeconds === undefined) existing.workedSeconds = rm.workedSeconds;
+            if (rm.statusSummary && !existing.statusSummary) existing.statusSummary = rm.statusSummary;
+            existing._syncedCloud = true;
+          }
+        }
+        local.title = String(remote.title || local.title || "New Conversation").slice(0, 80);
+        local.updatedAt = Math.max(localUpdated, remoteUpdated);
+        local.messages = [...mergedById.values()].sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0)).slice(-100);
+      }
+    }
+
+    conversations = [...localMap.values()].sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0)).slice(0, 60);
+    saveConversations();
+    cloudSyncState.lastSyncAt = Date.now();
+    return { ok: true, conversations, cloudSync: getCloudSyncSummary() };
+  } catch (err) {
+    cloudSyncState.error = err?.message || "ซิงก์แชทกับ Cloud ไม่สำเร็จ";
+    return { ok: false, error: cloudSyncState.error, conversations, cloudSync: getCloudSyncSummary() };
+  } finally {
+    cloudSyncState.syncing = false;
+  }
+}
+
+function startCloudSyncTimers() {
+  if (cloudTimersStarted) return;
+  cloudTimersStarted = true;
+  if (getActiveFirebaseSession()) {
+    publishDevicePresence().catch(() => {});
+    syncConversationsWithCloud().catch(() => {});
+  }
+  const presenceTimer = setInterval(() => {
+    if (getActiveFirebaseSession()) publishDevicePresence().catch(() => {});
+  }, 30_000);
+  if (typeof presenceTimer.unref === "function") presenceTimer.unref();
+
+  const chatSyncTimer = setInterval(() => {
+    if (getActiveFirebaseSession()) syncConversationsWithCloud().catch(() => {});
+  }, 45_000);
+  if (typeof chatSyncTimer.unref === "function") chatSyncTimer.unref();
 }
 
 function startFirebaseGoogleFlow({ skipOpenBrowser = false } = {}) {
@@ -612,6 +1011,7 @@ export function stopRemoteTunnel() {
   tunnelState.url = "";
   tunnelState.error = "";
   tunnelState.startedAt = 0;
+  publishDevicePresence().catch(() => {});
   return getTunnelSummary();
 }
 
@@ -650,6 +1050,7 @@ function startRemoteTunnel() {
           tunnelState.status = "running";
           tunnelState.error = "";
           logAction("tunnel", `Remote Tunnel active: ${m[0]}`);
+          publishDevicePresence().catch(() => {});
           clearTimeout(timer);
           finish(true);
         }
@@ -1097,63 +1498,76 @@ function compareVersions(current, candidate) {
 
 export async function checkDesktopUpdates(sourceInput) {
   const trimmed = String(sourceInput || "").trim();
-  if (!trimmed) throw new Error("กรุณาใส่ URL เว็บไซต์ (ดึง updates.json) หรือ GitHub owner/repo");
-  const isWebsite = /^https:\/\//i.test(trimmed) && !/^https:\/\/(www\.)?github\.com\//i.test(trimmed);
-  if (isWebsite) {
-    const parsed = new URL(trimmed);
-    const manifestUrl = parsed.pathname.toLowerCase().endsWith(".json")
-      ? trimmed
-      : `${trimmed.split("#")[0].split("?")[0].replace(/\/+$/, "")}/updates.json`;
-    const resp = await fetch(manifestUrl, { headers: { Accept: "application/json", "Cache-Control": "no-cache" } });
-    if (!resp.ok) throw new Error(`ดึง updates.json ไม่สำเร็จ (HTTP ${resp.status})`);
-    const data = await resp.json();
-    const win = data && data.windows;
-    if (!win || !win.version) throw new Error("ไฟล์ updates.json ไม่มีข้อมูล windows.version");
-    const latestVersion = String(win.version).replace(/^[vV]/, "").trim();
-    const resolveUrl = (u) => {
-      if (!u) return "";
-      try {
-        const out = new URL(String(u), manifestUrl).toString();
-        return /^https:\/\//i.test(out) ? out : "";
-      } catch { return ""; }
-    };
-    const isNewer = compareVersions(VERSION, latestVersion) > 0;
-    return {
-      ok: true,
-      status: isNewer ? "available" : "up_to_date",
-      currentVersion: VERSION,
-      latestVersion,
-      notes: String(win.notes || "").slice(0, 1200),
-      downloadUrl: resolveUrl(win.downloadUrl),
-      pageUrl: resolveUrl(win.pageUrl || "./") || manifestUrl,
-      manifestUrl
-    };
-  }
-  const ghMatch = trimmed.replace(/^https?:\/\/github\.com\//i, "").match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/);
-  if (!ghMatch) throw new Error("รูปแบบไม่ถูกต้อง กรุณาใส่ https:// URL หรือ GitHub owner/repo");
-  const apiUrl = `https://api.github.com/repos/${ghMatch[1]}/${ghMatch[2].replace(/\.git$/i, "")}/releases?per_page=10`;
-  const resp = await fetch(apiUrl, { headers: { Accept: "application/vnd.github+json", "User-Agent": `AetherDeckAi-Desktop/${VERSION}` } });
-  if (!resp.ok) throw new Error(`ตรวจสอบ GitHub Releases ไม่สำเร็จ (HTTP ${resp.status})`);
-  const list = await resp.json();
-  let best = null;
-  for (const rel of Array.isArray(list) ? list : []) {
-    if (rel.draft) continue;
-    const tag = String(rel.tag_name || "").replace(/^desktop-/i, "").replace(/^[vV]/, "").trim();
-    if (!tag || compareVersions(VERSION, tag) <= 0) continue;
-    const exeAsset = (rel.assets || []).find((a) => /\.exe$/i.test(String(a.name || "")));
-    if (!best || compareVersions(best.latestVersion, tag) > 0) {
-      best = {
-        ok: true,
-        status: "available",
-        currentVersion: VERSION,
-        latestVersion: tag,
-        notes: String(rel.body || "").slice(0, 1200),
-        downloadUrl: exeAsset && isSafeHttpUrl(exeAsset.browser_download_url) ? exeAsset.browser_download_url : "",
-        pageUrl: isSafeHttpUrl(rel.html_url) ? rel.html_url : ""
-      };
+  const candidates = trimmed ? [trimmed] : [DEFAULT_UPDATE_MANIFEST_URL, DEFAULT_GITHUB_REPO];
+  let lastError = null;
+
+  for (const candidate of candidates) {
+    try {
+      const isWebsite = /^https:\/\//i.test(candidate) && !/^https:\/\/(www\.)?github\.com\//i.test(candidate);
+      if (isWebsite) {
+        const parsed = new URL(candidate);
+        const manifestUrl = parsed.pathname.toLowerCase().endsWith(".json")
+          ? candidate
+          : `${candidate.split("#")[0].split("?")[0].replace(/\/+$/, "")}/updates.json`;
+        const resp = await fetch(manifestUrl, { headers: { Accept: "application/json", "Cache-Control": "no-cache" } });
+        if (!resp.ok) throw new Error(`ดึง updates.json ไม่สำเร็จ (HTTP ${resp.status})`);
+        const data = await resp.json();
+        const win = data && data.windows;
+        if (!win || !win.version) throw new Error("ไฟล์ updates.json ไม่มีข้อมูล windows.version");
+        const latestVersion = String(win.version).replace(/^[vV]/, "").trim();
+        const resolveUrl = (u) => {
+          if (!u) return "";
+          try {
+            const out = new URL(String(u), manifestUrl).toString();
+            return /^https:\/\//i.test(out) ? out : "";
+          } catch { return ""; }
+        };
+        const isNewer = compareVersions(VERSION, latestVersion) > 0;
+        return {
+          ok: true,
+          status: isNewer ? "available" : "up_to_date",
+          currentVersion: VERSION,
+          latestVersion,
+          notes: String(win.notes || "").slice(0, 1200),
+          downloadUrl: resolveUrl(win.downloadUrl),
+          pageUrl: resolveUrl(win.pageUrl || "./") || manifestUrl,
+          manifestUrl,
+          sourceUsed: manifestUrl
+        };
+      }
+      const ghMatch = candidate.replace(/^https?:\/\/github\.com\//i, "").match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/);
+      if (!ghMatch) throw new Error("รูปแบบไม่ถูกต้อง กรุณาใส่ https:// URL หรือ GitHub owner/repo");
+      const apiUrl = `https://api.github.com/repos/${ghMatch[1]}/${ghMatch[2].replace(/\.git$/i, "")}/releases?per_page=10`;
+      const resp = await fetch(apiUrl, { headers: { Accept: "application/vnd.github+json", "User-Agent": `AetherDeckAi-Desktop/${VERSION}` } });
+      if (!resp.ok) throw new Error(`ตรวจสอบ GitHub Releases ไม่สำเร็จ (HTTP ${resp.status})`);
+      const list = await resp.json();
+      let best = null;
+      for (const rel of Array.isArray(list) ? list : []) {
+        if (rel.draft) continue;
+        const tag = String(rel.tag_name || "").replace(/^desktop-/i, "").replace(/^[vV]/, "").trim();
+        if (!tag || compareVersions(VERSION, tag) <= 0) continue;
+        const exeAsset = (rel.assets || []).find((a) => /\.exe$/i.test(String(a.name || "")));
+        const zipAsset = (rel.assets || []).find((a) => /desktop.*\.zip$/i.test(String(a.name || "")));
+        const picked = exeAsset || zipAsset;
+        if (!best || compareVersions(best.latestVersion, tag) > 0) {
+          best = {
+            ok: true,
+            status: "available",
+            currentVersion: VERSION,
+            latestVersion: tag,
+            notes: String(rel.body || "").slice(0, 1200),
+            downloadUrl: picked && isSafeHttpUrl(picked.browser_download_url) ? picked.browser_download_url : "",
+            pageUrl: isSafeHttpUrl(rel.html_url) ? rel.html_url : "",
+            sourceUsed: candidate
+          };
+        }
+      }
+      return best || { ok: true, status: "up_to_date", currentVersion: VERSION, latestVersion: VERSION, notes: "", downloadUrl: "", pageUrl: "", sourceUsed: candidate };
+    } catch (err) {
+      lastError = err;
     }
   }
-  return best || { ok: true, status: "up_to_date", currentVersion: VERSION, latestVersion: VERSION, notes: "", downloadUrl: "", pageUrl: "" };
+  throw lastError || new Error("ตรวจสอบอัปเดตไม่สำเร็จ");
 }
 
 function getStatusSnapshot(includeToken = false) {
@@ -1162,9 +1576,12 @@ function getStatusSnapshot(includeToken = false) {
   return {
     ok: true,
     version: VERSION,
+    deviceId: config.deviceId || "",
+    deviceName: config.deviceName || os.hostname() || "Windows PC",
     accountEmail: config.accountEmail,
     displayName: config.displayName || "",
     auth: getAuthSummary(),
+    cloudSync: getCloudSyncSummary(),
     ai: getAiSummary(),
     syncedProviders: (config.syncedProviders || []).map(sanitizeSyncedProvider),
     catalogProviders: getCatalogProvidersSnapshot(),
@@ -1173,6 +1590,7 @@ function getStatusSnapshot(includeToken = false) {
     syncedAt: config.syncedAt || 0,
     syncedModelCount: getSyncedModelCount(),
     updateSourceUrl: config.updateSourceUrl || "",
+    defaultUpdateManifestUrl: DEFAULT_UPDATE_MANIFEST_URL,
     workspaceRoots: config.workspaceRoots,
     lanUrls: getLanUrls(),
     tunnel: getTunnelSummary(),
@@ -1255,6 +1673,8 @@ async function runAiChat(body) {
     '- Search files: {"tool":"search_files","query":"index"}',
     '- Read file: {"tool":"read_file","path":"FULL_PATH"}',
     '- Write/create file: {"tool":"write_file","path":"FULL_PATH","content":"..."}',
+    '- Compress files/folders into ZIP: {"tool":"zip_files","sources":["FULL_PATH_1"],"outputPath":"FULL_ZIP_PATH"}',
+    '- Extract ZIP archive safely: {"tool":"unzip_file","zipPath":"FULL_ZIP_PATH","destDir":"FULL_DEST_DIR"}',
     '- Open app: {"tool":"open_app","app":"vscode"}',
     '- Open website: {"tool":"open_url","url":"https://..."}',
     '- Browser control (requires extension): {"tool":"browser_command","action":"read_page|list_tabs|open_tab|click|type|scroll","url":"","selector":"","text":"","direction":"down"}',
@@ -1365,6 +1785,18 @@ async function runAiChat(body) {
       fs.writeFileSync(target, String(call.content ?? ""), "utf8");
       return { ok: true, path: target, bytesWritten: Buffer.byteLength(String(call.content ?? ""), "utf8") };
     }
+    if (tool === "zip_files") {
+      const rawSources = Array.isArray(call.sources) ? call.sources : (call.source ? [call.source] : []);
+      const safeSources = rawSources.map((s) => resolveInsideWorkspace(String(s || "")));
+      const safeOut = resolveInsideWorkspace(call.outputPath || call.zipPath || "");
+      if (!safeOut.toLowerCase().endsWith(".zip")) throw new Error("Output archive must end with .zip");
+      return { ok: true, ...createZipArchive(safeSources, safeOut) };
+    }
+    if (tool === "unzip_file") {
+      const safeZip = resolveInsideWorkspace(call.zipPath || call.path || "");
+      const safeDest = resolveInsideWorkspace(call.destDir || call.outputDir || path.dirname(safeZip));
+      return { ok: true, ...extractZipArchive(safeZip, safeDest) };
+    }
     if (tool === "open_app") return { ok: true, app: openAppNative(call.app) };
     if (tool === "open_url") {
       const url = String(call.url || "").trim();
@@ -1393,10 +1825,11 @@ async function runAiChat(body) {
     throw new Error(`Unknown tool: ${tool}`);
   }
 
+  const startedAt = Date.now();
   const toolSteps = [];
   let reply = "";
   const workingMsgs = [...messages];
-  for (let step = 0; step < 4; step++) {
+  for (let step = 0; step < 5; step++) {
     reply = await callProvider(workingMsgs);
     const match = reply.match(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/i);
     if (!match) break;
@@ -1415,7 +1848,11 @@ async function runAiChat(body) {
     workingMsgs.push({ role: "user", content: `Tool result (${parsed.tool}): ${JSON.stringify(toolRes).slice(0, 12_000)}` });
   }
   const cleanReply = reply.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "").trim();
-  return { ok: true, reply: cleanReply || reply, toolSteps, provider, model };
+  const workedSeconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+  const statusSummary = toolSteps.length > 0
+    ? toolSteps.map((s) => `${s.tool}: ${s.result && s.result.ok !== false ? "สำเร็จ" : "ล้มเหลว"}`).join(" · ").slice(0, 300)
+    : "คิดและเรียบเรียงคำตอบ";
+  return { ok: true, reply: cleanReply || reply, toolSteps, workedSeconds, statusSummary, provider, model };
 }
 
 export async function handleLocalCall(action, payload = {}) {
@@ -1443,26 +1880,35 @@ export async function handleLocalCall(action, payload = {}) {
       return { ok: true, pairingToken: config.pairingToken };
     }
     case "conversations:list":
-      return { ok: true, conversations };
+      return { ok: true, conversations, cloudSync: getCloudSyncSummary() };
     case "conversations:save": {
       const conv = payload.conversation;
       if (!conv || !conv.id) throw new Error("Invalid conversation");
+      const safeId = sanitizeDocId(conv.id, "conv");
+      const existing = conversations.find((c) => c.id === safeId);
       const entry = {
-        id: String(conv.id),
+        id: safeId,
         title: String(conv.title || "New Conversation").slice(0, 80),
         messages: Array.isArray(conv.messages) ? conv.messages.slice(-100) : [],
-        updatedAt: Date.now()
+        createdAt: existing?.createdAt || conv.createdAt || Date.now(),
+        updatedAt: Date.now(),
+        _dirtyCloud: true
       };
-      const idx = conversations.findIndex((c) => c.id === entry.id);
-      if (idx >= 0) conversations.splice(idx, 1);
+      conversations = conversations.filter((c) => c.id !== entry.id);
       conversations.unshift(entry);
       saveConversations();
-      return { ok: true, conversations };
+      if (getActiveFirebaseSession()) syncConversationsWithCloud().catch(() => {});
+      return { ok: true, conversations, cloudSync: getCloudSyncSummary() };
+    }
+    case "conversations:sync": {
+      return syncConversationsWithCloud();
     }
     case "conversations:delete": {
-      conversations = conversations.filter((c) => c.id !== payload.id);
+      const targetId = sanitizeDocId(payload.id, "conv");
+      conversations = conversations.filter((c) => c.id !== payload.id && c.id !== targetId);
       saveConversations();
-      return { ok: true, conversations };
+      if (getActiveFirebaseSession()) deleteCloudConversation(targetId).catch(() => {});
+      return { ok: true, conversations, cloudSync: getCloudSyncSummary() };
     }
     case "auth:status":
       return { ok: true, auth: getAuthSummary() };
@@ -1536,8 +1982,14 @@ export async function handleLocalCall(action, payload = {}) {
     }
     case "auth:logout": {
       closePendingGoogleOAuth();
+      await removeDevicePresence();
       googleAuthState = { status: "idle", error: "", startedAt: 0 };
       const prevEmail = accountsStore.session?.email || "";
+      if (prevEmail && accountsStore.accounts[prevEmail]) {
+        delete accountsStore.accounts[prevEmail].firebaseIdToken;
+        delete accountsStore.accounts[prevEmail].firebaseRefreshToken;
+        delete accountsStore.accounts[prevEmail].firebaseIdTokenExpiresAt;
+      }
       accountsStore.session = null;
       saveAccountsStore();
       config.accountEmail = "";
@@ -1706,6 +2158,25 @@ export async function handleLocalCall(action, payload = {}) {
       }
       logAction("files_create", `${isDir ? "dir" : "file"}: ${targetPath}`);
       return { ok: true, path: targetPath, isDir };
+    }
+    case "files:zip": {
+      const rawSources = Array.isArray(payload.sources)
+        ? payload.sources
+        : (payload.source ? [payload.source] : (payload.path ? [payload.path] : []));
+      if (rawSources.length === 0) throw new Error("กรุณาระบุไฟล์หรือโฟลเดอร์ที่ต้องการบีบอัด");
+      const safeSources = rawSources.map((s) => resolveInsideWorkspace(String(s || "")));
+      const safeOut = resolveInsideWorkspace(payload.outputPath || payload.zipPath || "");
+      if (!safeOut.toLowerCase().endsWith(".zip")) throw new Error("ไฟล์ปลายทางต้องลงท้ายด้วย .zip");
+      const res = createZipArchive(safeSources, safeOut);
+      logAction("files_zip", `${res.entryCount} entries -> ${safeOut}`);
+      return { ok: true, ...res };
+    }
+    case "files:unzip": {
+      const safeZip = resolveInsideWorkspace(payload.zipPath || payload.path || "");
+      const safeDest = resolveInsideWorkspace(payload.destDir || payload.outputDir || path.dirname(safeZip));
+      const res = extractZipArchive(safeZip, safeDest);
+      logAction("files_unzip", `${res.extractedCount} entries -> ${safeDest}`);
+      return { ok: true, ...res };
     }
     case "open:url": {
       const url = String(payload.url || "").trim();
@@ -2082,7 +2553,7 @@ function isAuthorized(req) {
   const b = Buffer.from(config.pairingToken);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return { ok: false, reason: "Invalid pairing token" };
   const accountHdr = String(req.headers["x-aetherdeck-account"] || "").trim().toLowerCase();
-  if (!isLocal && config.accountEmail && accountHdr && accountHdr !== config.accountEmail.toLowerCase()) {
+  if (!isLocal && config.accountEmail && (!accountHdr || accountHdr !== config.accountEmail.toLowerCase())) {
     return { ok: false, reason: "Account email does not match paired PC account" };
   }
   return { ok: true, isLocal };
@@ -2134,6 +2605,8 @@ export function startApiBridge() {
           return;
         }
         const verified = await verifyFirebaseIdToken(body.idToken);
+        const incomingRefreshToken = typeof body.refreshToken === "string" ? body.refreshToken.trim() : "";
+        const tokenExpiresAt = Date.now() + 50 * 60 * 1000;
         const prev = accountsStore.accounts[verified.email] || {};
         accountsStore.accounts[verified.email] = {
           ...prev,
@@ -2142,6 +2615,9 @@ export function startApiBridge() {
           provider: "google",
           authSource: "firebase",
           firebaseUid: verified.uid,
+          firebaseIdToken: String(body.idToken || ""),
+          firebaseRefreshToken: incomingRefreshToken || prev.firebaseRefreshToken || "",
+          firebaseIdTokenExpiresAt: tokenExpiresAt,
           picture: verified.picture,
           createdAt: prev.createdAt || Date.now()
         };
@@ -2151,6 +2627,9 @@ export function startApiBridge() {
           provider: "google",
           authSource: "firebase",
           firebaseUid: verified.uid,
+          firebaseIdToken: String(body.idToken || ""),
+          firebaseRefreshToken: incomingRefreshToken || prev.firebaseRefreshToken || "",
+          firebaseIdTokenExpiresAt: tokenExpiresAt,
           loggedInAt: Date.now()
         };
         saveAccountsStore();
@@ -2160,6 +2639,8 @@ export function startApiBridge() {
         saveConfig();
         googleAuthState = { status: "success", error: "", startedAt: Date.now() };
         logAction("auth_google_firebase", `Signed in via Firebase Google: ${verified.email}`);
+        publishDevicePresence().catch(() => {});
+        syncConversationsWithCloud().catch(() => {});
         sendJson(res, 200, { ok: true, email: verified.email, displayName: verified.displayName });
         return;
       }
@@ -2188,6 +2669,8 @@ export function startApiBridge() {
         sendJson(res, 200, await handleLocalCall("files:read", { path: urlObj.searchParams.get("path") || "" })); return;
       }
       if (pathname === "/api/files/write" && req.method === "POST") { sendJson(res, 200, await handleLocalCall("files:write", await readJsonBody(req))); return; }
+      if (pathname === "/api/files/zip" && req.method === "POST") { sendJson(res, 200, await handleLocalCall("files:zip", await readJsonBody(req))); return; }
+      if (pathname === "/api/files/unzip" && req.method === "POST") { sendJson(res, 200, await handleLocalCall("files:unzip", await readJsonBody(req))); return; }
       if (pathname === "/api/open-url" && req.method === "POST") { sendJson(res, 200, await handleLocalCall("open:url", await readJsonBody(req))); return; }
       if (pathname === "/api/open-app" && req.method === "POST") { sendJson(res, 200, await handleLocalCall("open:app", await readJsonBody(req))); return; }
       if (pathname === "/api/browser/command" && req.method === "POST") { sendJson(res, 200, await handleLocalCall("browser:command", await readJsonBody(req))); return; }
@@ -2218,7 +2701,10 @@ export function startApiBridge() {
     if (err && err.code === "EADDRINUSE") { writeLog(`API bridge port ${PORT} already in use.`); return; }
     writeLog(`API bridge error: ${err?.message || err}`);
   });
-  server.listen(PORT, HOST, () => writeLog(`AetherDeckAi API bridge (api-only) listening on ${HOST}:${PORT}`));
+  server.listen(PORT, HOST, () => {
+    writeLog(`AetherDeckAi API bridge (api-only) listening on ${HOST}:${PORT}`);
+    startCloudSyncTimers();
+  });
   return server;
 }
 

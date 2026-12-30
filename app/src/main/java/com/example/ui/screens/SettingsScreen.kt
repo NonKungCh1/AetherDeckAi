@@ -150,7 +150,11 @@ fun SettingsScreen(
     hasDesktopBridgeToken: Boolean = false,
     onSaveDesktopBridge: (String, String) -> Unit = { _, _ -> },
     onTestDesktopBridge: () -> Unit = {},
-    onSyncAiToDesktop: (Boolean) -> Unit = {}
+    onSyncAiToDesktop: (Boolean) -> Unit = {},
+    linkedDesktops: List<com.example.data.sync.SyncedDevice> = emptyList(),
+    isDiscoveringDesktops: Boolean = false,
+    onRefreshLinkedDesktops: () -> Unit = {},
+    onConnectLinkedDesktop: (com.example.data.sync.SyncedDevice) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -468,10 +472,12 @@ fun SettingsScreen(
                 }
             }
 
-            // 1.55 AetherDeckAi PC Companion (1.0.1-bata) Bridge Card
+            // 1.55 AetherDeckAi PC Companion (Account-Based Linking + Optional Manual LAN Fallback)
             item(key = "desktop_companion_card") {
                 var pcUrl by remember(prefs.desktopBridgeUrl) { mutableStateOf(prefs.desktopBridgeUrl) }
                 var pcToken by remember { mutableStateOf("") }
+                var showManualFallback by remember { mutableStateOf(false) }
+                var syncApiKeyToPc by remember { mutableStateOf(false) }
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -498,9 +504,9 @@ fun SettingsScreen(
                             )
                             Text(
                                 text = if (desktopBridgeStatus?.ok == true) {
-                                    "PC Companion (v${desktopBridgeStatus.version})"
+                                    "เชื่อมคอม (v${desktopBridgeStatus.version})"
                                 } else {
-                                    "PC Companion (รองรับทุกเวอร์ชัน)"
+                                    "เชื่อมคอมด้วยบัญชีเดียวกัน"
                                 },
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 modifier = Modifier.weight(1f)
@@ -515,25 +521,106 @@ fun SettingsScreen(
                             )
                         }
                         Text(
-                            text = "เชื่อมได้ทั้ง Wi-Fi เดียวกัน (LAN :4789) และคนละเน็ต (Remote HTTPS Tunnel เช่น Cloudflare / Tailscale / ngrok) — รองรับข้ามเวอร์ชันมือถือกับคอมอัตโนมัติ",
+                            text = "ล็อกอินบัญชี Google เดียวกันทั้งมือถือและคอม แล้วกดค้นหาเพื่อเชื่อมต่อได้ทันทีโดยไม่ต้องกรอก IP หรือ Token เอง (แชทซิงก์ข้ามเครื่องอัตโนมัติ)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        OutlinedTextField(
-                            value = pcUrl,
-                            onValueChange = { pcUrl = it },
-                            label = { Text("URL ของคอม (LAN หรือ https://xxx.trycloudflare.com)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("pc_bridge_url_input")
-                        )
-                        OutlinedTextField(
-                            value = pcToken,
-                            onValueChange = { pcToken = it },
-                            label = { Text(if (hasDesktopBridgeToken) "Pairing Token (บันทึกแล้ว — ใส่ใหม่เพื่อเปลี่ยน)" else "Pairing Token (ad_...)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("pc_bridge_token_input")
-                        )
-                        var syncApiKeyToPc by remember { mutableStateOf(false) }
+
+                        if (currentUser == null) {
+                            Text(
+                                text = "กรุณาเข้าสู่ระบบบัญชี Google ด้านบนเพื่อค้นหาคอมในบัญชีเดียวกัน",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AmberWarning
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = onRefreshLinkedDesktops,
+                                    enabled = isOnline && !isDiscoveringDesktops,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f).testTag("pc_discover_button")
+                                ) {
+                                    if (isDiscoveringDesktops) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+                                    Text(if (isDiscoveringDesktops) "กำลังค้นหา..." else "ค้นหาคอมในบัญชีเดียวกัน", maxLines = 1)
+                                }
+                                if (desktopBridgeStatus?.ok == true) {
+                                    OutlinedButton(
+                                        onClick = onTestDesktopBridge,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.testTag("pc_bridge_test_button")
+                                    ) {
+                                        Text("ทดสอบ", maxLines = 1)
+                                    }
+                                }
+                            }
+
+                            if (linkedDesktops.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    linkedDesktops.forEach { dev ->
+                                        val lastMs = dev.lastSeenAt?.toDate()?.time ?: 0L
+                                        val isRecent = lastMs > 0L && (System.currentTimeMillis() - lastMs) < 120_000L
+                                        val routeLabel = buildString {
+                                            if (dev.lanUrls.isNotEmpty()) append("Wi-Fi LAN")
+                                            if (dev.tunnelUrl.isNotBlank()) {
+                                                if (isNotEmpty()) append(" • ")
+                                                append("Remote HTTPS")
+                                            }
+                                        }.ifBlank { "ออฟไลน์" }
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isRecent) TerminalEmerald.copy(alpha = 0.45f)
+                                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = dev.deviceName.ifBlank { "Windows PC" },
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "v${dev.version} • $routeLabel • ${if (isRecent) "ออนไลน์" else "เห็นล่าสุด"}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isRecent) TerminalEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Button(
+                                                    onClick = { onConnectLinkedDesktop(dev) },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                                    modifier = Modifier.testTag("pc_connect_${dev.id}")
+                                                ) {
+                                                    Text("เชื่อมต่อ", maxLines = 1)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         if (!desktopBridgeStatus?.error.isNullOrBlank() && desktopBridgeStatus?.ok != true) {
                             Text(
                                 text = "ข้อผิดพลาดล่าสุด: ${desktopBridgeStatus?.error}",
@@ -541,51 +628,81 @@ fun SettingsScreen(
                                 color = RoseError
                             )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    onSaveDesktopBridge(pcUrl, pcToken)
-                                    pcToken = ""
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f).testTag("pc_bridge_save_button")
+
+                        if (desktopBridgeStatus?.ok == true) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("บันทึก & เชื่อมต่อ", maxLines = 1)
+                                Text(
+                                    text = "ส่ง API Key ไปพร้อมโมเดล (เฉพาะ Wi-Fi ส่วนตัว)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Switch(
+                                    checked = syncApiKeyToPc,
+                                    onCheckedChange = { syncApiKeyToPc = it }
+                                )
                             }
                             OutlinedButton(
-                                onClick = onTestDesktopBridge,
+                                onClick = { onSyncAiToDesktop(syncApiKeyToPc) },
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("pc_bridge_test_button")
+                                modifier = Modifier.fillMaxWidth().testTag("pc_bridge_sync_ai_button")
                             ) {
-                                Text("ทดสอบ", maxLines = 1)
+                                Text("ซิงก์โมเดล AI ทั้งหมดจากมือถือไปคอม", maxLines = 1)
                             }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+
+                        TextButton(
+                            onClick = { showManualFallback = !showManualFallback },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("pc_manual_toggle")
                         ) {
                             Text(
-                                text = "ส่ง API Key ไปพร้อมโมเดล (เฉพาะ Wi-Fi ส่วนตัว)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Switch(
-                                checked = syncApiKeyToPc,
-                                onCheckedChange = { syncApiKeyToPc = it }
+                                text = if (showManualFallback) "ซ่อนตั้งค่าขั้นสูง (IP / Token)" else "ตั้งค่าขั้นสูง (กรอก IP / Token เอง)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        OutlinedButton(
-                            onClick = { onSyncAiToDesktop(syncApiKeyToPc) },
-                            enabled = desktopBridgeStatus?.ok == true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("pc_bridge_sync_ai_button")
-                        ) {
-                            Text("ซิงก์โมเดล AI ทั้งหมดจากมือถือไปคอม", maxLines = 1)
+
+                        if (showManualFallback) {
+                            OutlinedTextField(
+                                value = pcUrl,
+                                onValueChange = { pcUrl = it },
+                                label = { Text("URL ของคอม (LAN หรือ https://xxx.trycloudflare.com)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("pc_bridge_url_input")
+                            )
+                            OutlinedTextField(
+                                value = pcToken,
+                                onValueChange = { pcToken = it },
+                                label = { Text(if (hasDesktopBridgeToken) "Pairing Token (บันทึกแล้ว — ใส่ใหม่เพื่อเปลี่ยน)" else "Pairing Token (ad_...)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("pc_bridge_token_input")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        onSaveDesktopBridge(pcUrl, pcToken)
+                                        pcToken = ""
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f).testTag("pc_bridge_save_button")
+                                ) {
+                                    Text("บันทึก & เชื่อมต่อ", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = onTestDesktopBridge,
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("ทดสอบ", maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }

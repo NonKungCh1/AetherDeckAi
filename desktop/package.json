@@ -29,7 +29,8 @@
     "asarUnpack": [
       "server.mjs",
       "mcp-catalog.mjs",
-      "opencode-catalog.mjs"
+      "opencode-catalog.mjs",
+      "zip-utils.mjs"
     ],
     "files": [
       "electron-main.cjs",
@@ -37,6 +38,7 @@
       "server.mjs",
       "mcp-catalog.mjs",
       "opencode-catalog.mjs",
+      "zip-utils.mjs",
       "public/**/*",
       "assets/**/*",
       "package.json"

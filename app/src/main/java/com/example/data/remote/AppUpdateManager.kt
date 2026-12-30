@@ -60,6 +60,14 @@ class AppUpdateManager(private val context: Context) {
     suspend fun checkForUpdates(sourceInput: String, currentVersion: String): UpdateCheckResult =
         withContext(Dispatchers.IO) {
             val trimmed = sourceInput.trim()
+            if (trimmed.isBlank()) {
+                val manifestResult = checkWebsiteManifest(DEFAULT_UPDATE_MANIFEST_URL, currentVersion)
+                if (manifestResult !is UpdateCheckResult.Error) {
+                    return@withContext manifestResult
+                }
+                return@withContext checkGithubReleases(DEFAULT_GITHUB_REPO, currentVersion)
+            }
+
             val manifestUrl = normalizeWebsiteManifestUrl(trimmed)
             if (manifestUrl != null) {
                 return@withContext checkWebsiteManifest(manifestUrl, currentVersion)
@@ -68,55 +76,61 @@ class AppUpdateManager(private val context: Context) {
             val slug = normalizeRepoSlug(trimmed)
                 ?: return@withContext UpdateCheckResult.Error("Invalid update source (use https:// website URL or GitHub owner/repo)")
 
-            val apiUrl = "https://api.github.com/repos/${slug.first}/${slug.second}/releases?per_page=10"
-            runCatching {
-                val req = Request.Builder()
-                    .url(apiUrl)
-                    .header("Accept", "application/vnd.github+json")
-                    .header("User-Agent", "AetherDeckAi-Updater/$currentVersion")
-                    .build()
+            return@withContext checkGithubReleases("${slug.first}/${slug.second}", currentVersion)
+        }
 
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        return@withContext when (resp.code) {
-                            404 -> UpdateCheckResult.Error("Repository or releases not found (404)")
-                            403 -> UpdateCheckResult.Error("GitHub rate limit reached (403)")
-                            else -> UpdateCheckResult.Error("Update check failed (HTTP ${resp.code})")
-                        }
-                    }
+    private fun checkGithubReleases(repoSlug: String, currentVersion: String): UpdateCheckResult {
+        val slug = normalizeRepoSlug(repoSlug)
+            ?: return UpdateCheckResult.Error("Invalid GitHub repo")
+        val apiUrl = "https://api.github.com/repos/${slug.first}/${slug.second}/releases?per_page=10"
+        return runCatching {
+            val req = Request.Builder()
+                .url(apiUrl)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "AetherDeckAi-Updater/$currentVersion")
+                .build()
 
-                    val body = resp.body?.string().orEmpty()
-                    if (body.length > MAX_JSON_BYTES) {
-                        return@withContext UpdateCheckResult.Error("Release response too large")
-                    }
-
-                    val releases = JSONArray(body)
-                    var bestRelease: AppReleaseInfo? = null
-
-                    for (i in 0 until releases.length()) {
-                        val obj = releases.optJSONObject(i) ?: continue
-                        if (obj.optBoolean("draft", false)) continue
-                        val tag = obj.optString("tag_name").trim()
-                        if (tag.isBlank()) continue
-                        val version = tag.removePrefix("v").removePrefix("V").trim()
-                        if (compareVersions(currentVersion, version) <= 0) continue
-
-                        val candidate = parseReleaseObject(obj, tag, version)
-                        if (bestRelease == null || compareVersions(bestRelease.versionName, candidate.versionName) < 0) {
-                            bestRelease = candidate
-                        }
-                    }
-
-                    if (bestRelease != null) {
-                        UpdateCheckResult.UpdateAvailable(bestRelease)
-                    } else {
-                        UpdateCheckResult.UpToDate
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return when (resp.code) {
+                        404 -> UpdateCheckResult.Error("ไม่พบเวอร์ชันใหม่ในเซิร์ฟเวอร์อัปเดต (404)")
+                        403 -> UpdateCheckResult.Error("ถึงขีดจำกัดการตรวจสอบอัปเดตชั่วคราว (403)")
+                        else -> UpdateCheckResult.Error("ตรวจสอบอัปเดตไม่สำเร็จ (HTTP ${resp.code})")
                     }
                 }
-            }.getOrElse { e ->
-                UpdateCheckResult.Error(e.localizedMessage ?: "Network error while checking updates")
+
+                val body = resp.body?.string().orEmpty()
+                if (body.length > MAX_JSON_BYTES) {
+                    return UpdateCheckResult.Error("Release response too large")
+                }
+
+                val releases = JSONArray(body)
+                var bestRelease: AppReleaseInfo? = null
+
+                for (i in 0 until releases.length()) {
+                    val obj = releases.optJSONObject(i) ?: continue
+                    if (obj.optBoolean("draft", false)) continue
+                    val tag = obj.optString("tag_name").trim()
+                    if (tag.isBlank()) continue
+                    val version = tag.removePrefix("v").removePrefix("V").trim()
+                    if (compareVersions(currentVersion, version) <= 0) continue
+
+                    val candidate = parseReleaseObject(obj, tag, version)
+                    if (bestRelease == null || compareVersions(bestRelease.versionName, candidate.versionName) < 0) {
+                        bestRelease = candidate
+                    }
+                }
+
+                if (bestRelease != null) {
+                    UpdateCheckResult.UpdateAvailable(bestRelease)
+                } else {
+                    UpdateCheckResult.UpToDate
+                }
             }
+        }.getOrElse { e ->
+            UpdateCheckResult.Error(e.localizedMessage ?: "Network error while checking updates")
         }
+    }
 
     private fun checkWebsiteManifest(manifestUrl: String, currentVersion: String): UpdateCheckResult {
         return runCatching {
@@ -342,6 +356,8 @@ class AppUpdateManager(private val context: Context) {
     }
 
     companion object {
+        const val DEFAULT_UPDATE_MANIFEST_URL = "https://nonkungch.github.io/AetherDeckAi/updates.json"
+        const val DEFAULT_GITHUB_REPO = "NonKungCh/AetherDeckAi"
         private const val UPDATES_DIR_NAME = "updates"
         private const val UPDATE_APK_NAME = "AetherDeckAi-update.apk"
         private const val MAX_JSON_BYTES = 2 * 1024 * 1024

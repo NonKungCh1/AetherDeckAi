@@ -52,6 +52,8 @@ service cloud.firestore {
         data.content is string && data.content.size() <= 20000 &&
         (!('toolName' in data) || data.toolName == null || (data.toolName is string && data.toolName.size() <= 100)) &&
         (!('codeLanguage' in data) || data.codeLanguage == null || (data.codeLanguage is string && data.codeLanguage.size() <= 40)) &&
+        (!('workedSeconds' in data) || data.workedSeconds == null || (data.workedSeconds is int && data.workedSeconds >= 0 && data.workedSeconds <= 86400)) &&
+        (!('statusSummary' in data) || data.statusSummary == null || (data.statusSummary is string && data.statusSummary.size() <= 300)) &&
         isValidTimestamp(data.createdAt);
     }
 
@@ -100,7 +102,7 @@ service cloud.firestore {
         data.providerType is string && data.providerType.size() >= 1 && data.providerType.size() <= 40 &&
         data.baseUrl is string && data.baseUrl.size() <= 500 &&
         data.defaultModel is string && data.defaultModel.size() <= 160 &&
-        data.availableModelsCsv is string && data.availableModelsCsv.size() <= 8000 &&
+        data.availableModelsCsv is string && data.availableModelsCsv.size() <= 50000 &&
         data.isEnabled is bool &&
         data.requiresApiKey is bool &&
         isValidTimestamp(data.updatedAt);
@@ -112,6 +114,19 @@ service cloud.firestore {
         data.iv is string && data.iv.size() >= 1 && data.iv.size() <= 128 &&
         data.version is int && data.version == 1 &&
         isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDevice(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 100 &&
+        data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 32 &&
+        data.version is string && data.version.size() >= 1 && data.version.size() <= 40 &&
+        data.accountEmail is string && data.accountEmail.size() <= 200 &&
+        data.lanUrls is list && data.lanUrls.size() <= 10 &&
+        data.tunnelUrl is string && data.tunnelUrl.size() <= 500 &&
+        data.pairingToken is string && data.pairingToken.size() <= 128 &&
+        data.extensionConnected is bool &&
+        isValidTimestamp(data.lastSeenAt);
     }
 
     match /users/{userId} {
@@ -141,7 +156,7 @@ service cloud.firestore {
             isValidId(conversationId) &&
             isValidId(messageId) &&
             incoming().keys().hasAll(['userId', 'conversationId', 'role', 'content', 'createdAt']) &&
-            incoming().keys().hasOnly(['userId', 'conversationId', 'role', 'content', 'toolName', 'codeLanguage', 'createdAt']) &&
+            incoming().keys().hasOnly(['userId', 'conversationId', 'role', 'content', 'toolName', 'codeLanguage', 'workedSeconds', 'statusSummary', 'createdAt']) &&
             isValidChatMessage(incoming(), userId, conversationId);
           allow update: if isOwner(userId) &&
             isValidId(conversationId) &&
@@ -150,7 +165,7 @@ service cloud.firestore {
             incoming().userId == existing().userId &&
             incoming().conversationId == existing().conversationId &&
             incoming().createdAt == existing().createdAt &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['content', 'toolName', 'codeLanguage']);
+            incoming().diff(existing()).affectedKeys().hasOnly(['content', 'toolName', 'codeLanguage', 'workedSeconds', 'statusSummary']);
           allow delete: if isOwner(userId) && isValidId(conversationId) && isValidId(messageId);
         }
       }
@@ -240,6 +255,23 @@ service cloud.firestore {
           incoming().userId == existing().userId &&
           incoming().diff(existing()).affectedKeys().hasOnly(['cipherText', 'iv', 'version', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(slotId);
+      }
+
+      // Linked desktop/mobile devices for account-based pairing (strictly owner-only)
+      match /devices/{deviceId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(deviceId);
+        allow create: if isOwner(userId) &&
+          isValidId(deviceId) &&
+          incoming().keys().hasAll(['userId', 'deviceName', 'platform', 'version', 'accountEmail', 'lanUrls', 'tunnelUrl', 'pairingToken', 'extensionConnected', 'lastSeenAt']) &&
+          incoming().keys().hasOnly(['userId', 'deviceName', 'platform', 'version', 'accountEmail', 'lanUrls', 'tunnelUrl', 'pairingToken', 'extensionConnected', 'lastSeenAt']) &&
+          isValidDevice(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(deviceId) &&
+          isValidDevice(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'platform', 'version', 'accountEmail', 'lanUrls', 'tunnelUrl', 'pairingToken', 'extensionConnected', 'lastSeenAt']);
+        allow delete: if isOwner(userId) && isValidId(deviceId);
       }
     }
   }

@@ -28,6 +28,8 @@
         "content": { "type": "string", "description": "Message text or markdown body." },
         "toolName": { "type": "string", "description": "Optional MCP/Linux tool name." },
         "codeLanguage": { "type": "string", "description": "Optional code block hint." },
+        "workedSeconds": { "type": "integer", "description": "Optional elapsed seconds spent generating this reply." },
+        "statusSummary": { "type": "string", "description": "Optional concise summary of tool steps performed." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "conversationId", "role", "content", "createdAt"]
@@ -114,6 +116,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "cipherText", "iv", "version", "updatedAt"]
+    },
+    "LinkedDevice": {
+      "title": "LinkedDevice",
+      "description": "Authenticated desktop or mobile device metadata for zero-config account-based PC pairing.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "deviceName": { "type": "string" },
+        "platform": { "type": "string" },
+        "version": { "type": "string" },
+        "accountEmail": { "type": "string" },
+        "lanUrls": { "type": "array" },
+        "tunnelUrl": { "type": "string" },
+        "pairingToken": { "type": "string" },
+        "extensionConnected": { "type": "boolean" },
+        "lastSeenAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "deviceName", "platform", "version", "accountEmail", "lanUrls", "tunnelUrl", "pairingToken", "extensionConnected", "lastSeenAt"]
     }
   },
   "firestore": {
@@ -144,6 +164,10 @@
     "/users/{userId}/encryptedVault/{slotId}": {
       "schema": { "$ref": "#/entities/EncryptedVaultEntry" },
       "description": "Client-side AES-256-GCM encrypted API keys and tokens."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/LinkedDevice" },
+      "description": "Linked desktop/mobile devices for account-based pairing."
     }
   }
 }

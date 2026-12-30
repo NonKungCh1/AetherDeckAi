@@ -118,6 +118,8 @@ class CloudSyncRepository(
                         )
                         msg.toolName?.takeIf { it.isNotBlank() }?.let { updateMap["toolName"] = it.take(100) }
                         msg.codeLanguage?.takeIf { it.isNotBlank() }?.let { updateMap["codeLanguage"] = it.take(40) }
+                        msg.workedSeconds?.let { updateMap["workedSeconds"] = it.coerceIn(0, 86400).toLong() }
+                        msg.statusSummary?.takeIf { it.isNotBlank() }?.let { updateMap["statusSummary"] = it.take(300) }
                         msgRef.update(updateMap).await()
                     } else {
                         val createMap = mutableMapOf<String, Any?>(
@@ -127,6 +129,8 @@ class CloudSyncRepository(
                             "content" to msg.content.take(20000),
                             "toolName" to msg.toolName?.take(100),
                             "codeLanguage" to msg.codeLanguage?.take(40),
+                            "workedSeconds" to msg.workedSeconds?.coerceIn(0, 86400)?.toLong(),
+                            "statusSummary" to msg.statusSummary?.take(300),
                             "createdAt" to FieldValue.serverTimestamp()
                         ).filterValues { it != null }
                         msgRef.set(createMap).await()
@@ -230,6 +234,8 @@ class CloudSyncRepository(
                                 content = rm.content,
                                 toolName = rm.toolName,
                                 codeLanguage = rm.codeLanguage,
+                                workedSeconds = rm.workedSeconds?.toInt(),
+                                statusSummary = rm.statusSummary,
                                 createdAt = rm.createdAt?.toDate()?.time ?: remoteUpdated
                             )
                         }
@@ -427,6 +433,28 @@ class CloudSyncRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, currentPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchLinkedDesktops(): Result<List<SyncedDevice>> {
+        val db = getDb()
+            ?: return Result.failure(IllegalStateException("Cloud discovery is unavailable on this device."))
+        val uid = getAuth()?.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("กรุณาเข้าสู่ระบบบัญชี Google ก่อนเพื่อค้นหาคอม"))
+        val path = "users/$uid/devices"
+        return try {
+            val est = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            val devices = db.collection("users").document(uid)
+                .collection("devices").get().await()
+                .toObjects(SyncedDevice::class.java, est)
+                .filter { it.platform.equals("windows", true) || it.platform.equals("macos", true) || it.platform.equals("linux", true) || it.platform.isBlank() }
+                .sortedByDescending { it.lastSeenAt?.toDate()?.time ?: 0L }
+            Result.success(devices)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
             Result.failure(e)
         }
     }

@@ -31,6 +31,8 @@ data class SyncedMessage(
     val content: String = "",
     val toolName: String? = null,
     val codeLanguage: String? = null,
+    val workedSeconds: Long? = null,
+    val statusSummary: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -106,3 +108,20 @@ data class SyncedVaultEntry(
     val version: Long = 1L,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class SyncedDevice(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val deviceName: String = "",
+    val platform: String = "windows",
+    val version: String = "",
+    val accountEmail: String = "",
+    val lanUrls: List<String> = emptyList(),
+    val tunnelUrl: String = "",
+    val pairingToken: String = "",
+    val extensionConnected: Boolean = false,
+    @ServerTimestamp val lastSeenAt: Timestamp? = null
+)
+

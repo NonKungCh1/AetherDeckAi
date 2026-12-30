@@ -38,6 +38,8 @@ data class MessageEntity(
     val content: String,
     val toolName: String? = null,
     val codeLanguage: String? = null,
+    val workedSeconds: Int? = null,
+    val statusSummary: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 

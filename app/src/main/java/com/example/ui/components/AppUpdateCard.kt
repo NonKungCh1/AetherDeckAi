@@ -81,6 +81,7 @@ fun AppUpdateSettingsCard(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var repoDraft by remember(prefs.updateRepoUrl) { mutableStateOf(prefs.updateRepoUrl) }
+    var showAdvancedSource by remember { mutableStateOf(prefs.updateRepoUrl.isNotBlank()) }
     var canInstallUnknown by remember(context) {
         mutableStateOf(AppUpdateManager.canInstallUnknownApps(context))
     }
@@ -168,42 +169,13 @@ fun AppUpdateSettingsCard(
                 }
             }
 
-            // GitHub Repo Input
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                OutlinedTextField(
-                    value = repoDraft,
-                    onValueChange = { repoDraft = it },
-                    label = { Text(strings.updateRepoLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    placeholder = { Text(strings.updateRepoHint, style = MaterialTheme.typography.bodySmall) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("update_repo_input")
-                )
-                Button(
-                    onClick = { onSaveRepo(repoDraft) },
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-                    modifier = Modifier.testTag("update_save_repo_button")
-                ) {
-                    Text(strings.updateSaveRepoBtn, maxLines = 1)
-                }
-            }
+            Text(
+                text = "ระบบเชื่อมต่อแหล่งอัปเดต AetherDeckAi อัตโนมัติ ไม่ต้องกรอกลิงก์เอง กดตรวจหาเวอร์ชันใหม่และอัปเดตได้ทันที",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
-            if (prefs.updateRepoUrl.isBlank()) {
-                Text(
-                    text = strings.updateNoRepoHint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            // Check Updates Action Row
+            // Check Updates Action Row (zero-URL one-click!)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -218,17 +190,20 @@ fun AppUpdateSettingsCard(
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(8.dp))
-                OutlinedButton(
+                Button(
                     onClick = onCheckUpdates,
                     enabled = isOnline &&
-                        prefs.updateRepoUrl.isNotBlank() &&
                         updateState !is UpdateUiState.Checking &&
                         updateState !is UpdateUiState.Downloading,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.testTag("update_check_button")
                 ) {
                     if (updateState is UpdateUiState.Checking) {
-                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
                     } else {
                         Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     }
@@ -237,6 +212,47 @@ fun AppUpdateSettingsCard(
                         text = if (updateState is UpdateUiState.Checking) strings.updateCheckingLabel else strings.updateCheckBtn,
                         maxLines = 1
                     )
+                }
+            }
+
+            // Optional Advanced Source Override (collapsed by default)
+            TextButton(
+                onClick = { showAdvancedSource = !showAdvancedSource },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                modifier = Modifier.testTag("update_advanced_toggle")
+            ) {
+                Text(
+                    text = if (showAdvancedSource) "ซ่อนตั้งค่าขั้นสูง (แหล่งอัปเดต)" else "ตั้งค่าขั้นสูง (กำหนดแหล่งอัปเดตเอง)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (showAdvancedSource) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = repoDraft,
+                        onValueChange = { repoDraft = it },
+                        label = { Text(strings.updateRepoLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        placeholder = { Text(strings.updateRepoHint, style = MaterialTheme.typography.bodySmall) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("update_repo_input")
+                    )
+                    OutlinedButton(
+                        onClick = { onSaveRepo(repoDraft) },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                        modifier = Modifier.testTag("update_save_repo_button")
+                    ) {
+                        Text(strings.updateSaveRepoBtn, maxLines = 1)
+                    }
                 }
             }
 

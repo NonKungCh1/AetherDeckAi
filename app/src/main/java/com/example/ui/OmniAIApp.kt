@@ -125,6 +125,10 @@ fun OmniAIApp(viewModel: OmniViewModel) {
     val providerTestStatus by viewModel.providerTestStatus.collectAsStateWithLifecycle()
     val providerQuotas by viewModel.providerQuotas.collectAsStateWithLifecycle()
     val desktopBridgeStatus by viewModel.desktopBridgeStatus.collectAsStateWithLifecycle()
+    val linkedDesktops by viewModel.linkedDesktops.collectAsStateWithLifecycle()
+    val isDiscoveringDesktops by viewModel.isDiscoveringDesktops.collectAsStateWithLifecycle()
+    val activeWorkStatus by viewModel.activeWorkStatus.collectAsStateWithLifecycle()
+    val activeWorkStartedAtMs by viewModel.activeWorkStartedAtMs.collectAsStateWithLifecycle()
     val mcpTestStatus by viewModel.mcpTestStatus.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
@@ -571,7 +575,9 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         desktopBridgeStatus = desktopBridgeStatus,
                                         hasDesktopBridgeConfig = prefs.desktopBridgeUrl.isNotBlank() && viewModel.getDesktopBridgeToken().isNotBlank(),
                                         onSetChatMode = viewModel::setChatMode,
-                                        onTestDesktopBridge = { viewModel.testDesktopBridge() }
+                                        onTestDesktopBridge = { viewModel.testDesktopBridge() },
+                                        activeWorkStatus = activeWorkStatus,
+                                        activeWorkStartedAtMs = activeWorkStartedAtMs
                                     )
 
                                     OmniDestination.TOOLS -> ExtensionsScreen(
@@ -679,7 +685,11 @@ fun OmniAIApp(viewModel: OmniViewModel) {
                                         hasDesktopBridgeToken = viewModel.getDesktopBridgeToken().isNotBlank(),
                                         onSaveDesktopBridge = viewModel::saveDesktopBridgeConfig,
                                         onTestDesktopBridge = { viewModel.testDesktopBridge() },
-                                        onSyncAiToDesktop = { includeKey -> viewModel.syncAiModelsToDesktop(includeKey) }
+                                        onSyncAiToDesktop = { includeKey -> viewModel.syncAiModelsToDesktop(includeKey) },
+                                        linkedDesktops = linkedDesktops,
+                                        isDiscoveringDesktops = isDiscoveringDesktops,
+                                        onRefreshLinkedDesktops = { viewModel.refreshLinkedDesktops(silent = false) },
+                                        onConnectLinkedDesktop = viewModel::connectToLinkedDesktop
                                     )
                                 }
                     }

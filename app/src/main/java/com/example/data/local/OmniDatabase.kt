@@ -5,6 +5,8 @@ import android.util.Log
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -17,7 +19,7 @@ import kotlinx.coroutines.sync.withLock
         SkillEntity::class,
         LinuxLogEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class OmniDatabase : RoomDatabase() {
@@ -83,6 +85,13 @@ abstract class OmniDatabase : RoomDatabase() {
         private var INSTANCE: OmniDatabase? = null
         private val seedMutex = Mutex()
 
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN workedSeconds INTEGER")
+                db.execSQL("ALTER TABLE messages ADD COLUMN statusSummary TEXT")
+            }
+        }
+
         fun getInstance(context: Context): OmniDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -90,7 +99,7 @@ abstract class OmniDatabase : RoomDatabase() {
                     OmniDatabase::class.java,
                     "omniai_local.db"
                 )
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .addMigrations(MIGRATION_1_2)
                     .build()
                     .also { db -> INSTANCE = db }
             }

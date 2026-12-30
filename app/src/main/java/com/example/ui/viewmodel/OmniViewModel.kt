@@ -134,8 +134,101 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
     private val _desktopBridgeStatus = MutableStateFlow<DesktopHealthStatus?>(null)
     val desktopBridgeStatus: StateFlow<DesktopHealthStatus?> = _desktopBridgeStatus.asStateFlow()
 
+    private val _linkedDesktops = MutableStateFlow<List<com.example.data.sync.SyncedDevice>>(emptyList())
+    val linkedDesktops: StateFlow<List<com.example.data.sync.SyncedDevice>> = _linkedDesktops.asStateFlow()
+
+    private val _isDiscoveringDesktops = MutableStateFlow(false)
+    val isDiscoveringDesktops: StateFlow<Boolean> = _isDiscoveringDesktops.asStateFlow()
+
+    private val _activeWorkStatus = MutableStateFlow("")
+    val activeWorkStatus: StateFlow<String> = _activeWorkStatus.asStateFlow()
+
+    private val _activeWorkStartedAtMs = MutableStateFlow(0L)
+    val activeWorkStartedAtMs: StateFlow<Long> = _activeWorkStartedAtMs.asStateFlow()
+
     fun getDesktopBridgeToken(): String =
         container.keyVault.getSecret(SecureKeyVault.DESKTOP_BRIDGE_TOKEN).orEmpty()
+
+    fun refreshLinkedDesktops(silent: Boolean = false) {
+        viewModelScope.launch {
+            if (_currentUser.value == null) {
+                _linkedDesktops.value = emptyList()
+                if (!silent) _events.tryEmit("กรุณาเข้าสู่ระบบบัญชี Google เดียวกับคอมก่อน")
+                return@launch
+            }
+            _isDiscoveringDesktops.value = true
+            try {
+                val res = container.cloudSync.fetchLinkedDesktops()
+                res.fold(
+                    onSuccess = { devices ->
+                        _linkedDesktops.value = devices
+                        if (!silent) {
+                            _events.tryEmit(
+                                if (devices.isEmpty()) "ยังไม่พบคอมที่ล็อกอินบัญชีเดียวกัน (เปิด AetherDeckAi บนคอมแล้วล็อกอิน Google)"
+                                else "พบคอม ${devices.size} เครื่องในบัญชีเดียวกัน"
+                            )
+                        }
+                    },
+                    onFailure = { e ->
+                        if (!silent) _events.tryEmit("ค้นหาคอมไม่สำเร็จ: ${e.localizedMessage ?: "error"}")
+                    }
+                )
+            } finally {
+                _isDiscoveringDesktops.value = false
+            }
+        }
+    }
+
+    fun connectToLinkedDesktop(device: com.example.data.sync.SyncedDevice) {
+        viewModelScope.launch {
+            val signedInUser = _currentUser.value
+            if (signedInUser == null) {
+                _events.tryEmit("กรุณาเข้าสู่ระบบบัญชี Google ก่อนเชื่อมต่อคอม")
+                return@launch
+            }
+            val mobileEmail = signedInUser.email.orEmpty().trim().lowercase()
+            val pcEmail = device.accountEmail.trim().lowercase()
+            if (mobileEmail.isNotBlank() && pcEmail.isNotBlank() && mobileEmail != pcEmail) {
+                _events.tryEmit("บัญชีไม่ตรงกัน: ต้องใช้บัญชี Google เดียวกันทั้งมือถือและคอม")
+                return@launch
+            }
+            if (device.pairingToken.isBlank()) {
+                _events.tryEmit("เครื่อง ${device.deviceName} ยังไม่มี Pairing Token — เปิดแอปบนคอมแล้วลองใหม่")
+                return@launch
+            }
+            val candidates = buildList {
+                device.lanUrls.forEach { u ->
+                    val norm = DesktopBridgeClient.normalizeUrl(u)
+                    if (norm.isNotBlank()) add(norm)
+                }
+                val tunnel = DesktopBridgeClient.normalizeUrl(device.tunnelUrl)
+                if (tunnel.isNotBlank()) add(tunnel)
+            }.distinct()
+
+            if (candidates.isEmpty()) {
+                _events.tryEmit("ไม่พบที่อยู่เชื่อมต่อของเครื่อง ${device.deviceName}")
+                return@launch
+            }
+
+            _events.tryEmit("กำลังเชื่อม ${device.deviceName}...")
+            var lastErr = ""
+            for (url in candidates) {
+                val status = DesktopBridgeClient.checkStatus(url, device.pairingToken, signedInUser.email.orEmpty())
+                if (status.ok) {
+                    container.preferences.setDesktopBridgeUrl(url)
+                    container.keyVault.setSecret(SecureKeyVault.DESKTOP_BRIDGE_TOKEN, device.pairingToken.trim())
+                    _desktopBridgeStatus.value = status
+                    syncAiModelsToDesktop(includeApiKey = false, urlOverride = url, tokenOverride = device.pairingToken, silent = true)
+                    val extText = if (status.extensionConnected) "Extension พร้อม" else "ยังไม่เชื่อม Extension"
+                    _events.tryEmit("เชื่อม ${device.deviceName} (v${status.version}) สำเร็จ • $extText")
+                    return@launch
+                }
+                lastErr = status.error.orEmpty()
+            }
+            _desktopBridgeStatus.value = DesktopHealthStatus(false, device.version, device.accountEmail, false, device.platform, lastErr.ifBlank { "ต่อไม่ถึงเครื่องคอม" })
+            _events.tryEmit("เชื่อม ${device.deviceName} ไม่สำเร็จ: ${lastErr.ifBlank { "ตรวจว่าเปิดคอมและอยู่ Wi-Fi เดียวกันหรือเปิด Remote Tunnel" }}")
+        }
+    }
 
     fun saveDesktopBridgeConfig(url: String, token: String) {
         viewModelScope.launch {
@@ -335,8 +428,11 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     _authorizedFolderFiles.value = container.attachmentManager
                         .listAuthorizedFolderFiles(p.authorizedFolderUri)
                 }
-                if (p.updateRepoUrl.isNotBlank() && container.networkMonitor.isCurrentlyOnline()) {
+                if (container.networkMonitor.isCurrentlyOnline()) {
                     checkForAppUpdates(manual = false)
+                    if (_currentUser.value != null) {
+                        refreshLinkedDesktops(silent = true)
+                    }
                 }
             }.onFailure {
                 _prefsLoaded.value = true
@@ -350,6 +446,9 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         _currentUser.value = nextUser
         if (nextUser != null && nextUser.uid != prevUid) {
             scheduleAutoSync()
+            refreshLinkedDesktops(silent = true)
+        } else if (nextUser == null) {
+            _linkedDesktops.value = emptyList()
         }
     }
 
@@ -573,15 +672,22 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             )
             container.database.messageDao().upsert(userMsg)
             container.database.messageDao().upsert(assistantMsg)
+            val startedAtMs = System.currentTimeMillis()
+            _activeWorkStartedAtMs.value = startedAtMs
+            _activeWorkStatus.value = "กำลังคิด..."
             _activeConversationId.value = convId
             _isStreaming.value = true
 
             val writeMutex = Mutex()
             var lastWrittenLength = 0
+            val toolSteps = mutableListOf<String>()
 
             try {
                 val history = container.database.messageDao().getForConversationOnce(convId)
                     .filter { it.id != assistantMsgId }
+                if (currentPrefs.authorizedFolderUri.isNotBlank()) {
+                    _activeWorkStatus.value = "กำลังค้นหาไฟล์..."
+                }
                 val (folderEntries, matchedFolderAttachments) = if (currentPrefs.authorizedFolderUri.isNotBlank()) {
                     container.attachmentManager.findMatchingFolderContext(currentPrefs.authorizedFolderUri, prompt)
                 } else {
@@ -615,6 +721,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     }
                 }
 
+                _activeWorkStatus.value = if (currentPrefs.chatMode == "pc") "กำลังส่งคำสั่งไปคอม..." else "กำลังคิด..."
                 val result = try {
                     container.aiClient.streamChat(
                         provider = provider,
@@ -624,6 +731,9 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                         systemPrompt = systemPrompt,
                         attachments = combinedAttachments,
                         onDelta = { partial ->
+                            if (partial.isNotEmpty() && _activeWorkStatus.value != "กำลังเขียนคำตอบ...") {
+                                _activeWorkStatus.value = "กำลังเขียนคำตอบ..."
+                            }
                             latestPartialRef.set(partial)
                         }
                     )
@@ -648,7 +758,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     else -> result.fullText
                 }
 
-                // Execute real MCP tool calls if the AI emitted an ```mcp_call block (max 2 sequential calls)
+                // Execute real MCP / Desktop / ZIP tool calls if emitted (max 2 sequential calls)
                 val contentAfterMcp = runMcpToolLoopIfRequested(
                     provider = provider,
                     modelId = effectiveModel,
@@ -656,6 +766,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     baseHistory = history,
                     systemPrompt = systemPrompt,
                     initialReply = finalContent,
+                    toolStepsOut = toolSteps,
                     onProgress = { partial ->
                         viewModelScope.launch {
                             writeMutex.withLock {
@@ -666,9 +777,19 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     }
                 )
 
+                val workedSec = ((System.currentTimeMillis() - startedAtMs) / 1000L).toInt().coerceAtLeast(1)
+                val statusSummary = toolSteps.takeIf { it.isNotEmpty() }?.joinToString(" • ")?.take(280)
+
+                val savedWebFiles = maybeSaveGeneratedWebFiles(contentAfterMcp)
+                val finalWithNote = if (savedWebFiles.isNotEmpty()) {
+                    "$contentAfterMcp\n\n---\n💾 บันทึกไฟล์ลง Workspace อัตโนมัติแล้ว: ${savedWebFiles.joinToString(", ") { "`$it`" }}"
+                } else {
+                    contentAfterMcp
+                }
                 writeMutex.withLock {
                     lastWrittenLength = Int.MAX_VALUE
-                    container.database.messageDao().updateContent(assistantMsgId, contentAfterMcp)
+                    container.database.messageDao().updateContent(assistantMsgId, finalWithNote)
+                    container.database.messageDao().updateWorkedMeta(assistantMsgId, workedSec, statusSummary)
                 }
                 container.database.conversationDao().upsert(
                     ConversationEntity(
@@ -684,17 +805,6 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                         updatedAt = System.currentTimeMillis()
                     )
                 )
-                val savedWebFiles = maybeSaveGeneratedWebFiles(contentAfterMcp)
-                val finalWithNote = if (savedWebFiles.isNotEmpty()) {
-                    "$contentAfterMcp\n\n---\n💾 บันทึกไฟล์ลง Workspace อัตโนมัติแล้ว: ${savedWebFiles.joinToString(", ") { "`$it`" }}"
-                } else {
-                    contentAfterMcp
-                }
-                if (savedWebFiles.isNotEmpty()) {
-                    writeMutex.withLock {
-                        container.database.messageDao().updateContent(assistantMsgId, finalWithNote)
-                    }
-                }
                 if (!isAppInForeground) {
                     container.notificationHelper.notifyAiReplyFinished(
                         title = "${provider.name} • $effectiveModel",
@@ -703,16 +813,24 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 scheduleAutoSync()
             } catch (e: CancellationException) {
+                val workedSec = ((System.currentTimeMillis() - startedAtMs) / 1000L).toInt().coerceAtLeast(1)
+                runCatching {
+                    container.database.messageDao().updateWorkedMeta(assistantMsgId, workedSec, "หยุดโดยผู้ใช้")
+                }
                 throw e
             } catch (e: Exception) {
+                val workedSec = ((System.currentTimeMillis() - startedAtMs) / 1000L).toInt().coerceAtLeast(1)
                 writeMutex.withLock {
                     lastWrittenLength = Int.MAX_VALUE
                     container.database.messageDao().updateContent(
                         assistantMsgId,
                         "⚠️ ${e.localizedMessage ?: "Request failed"}"
                     )
+                    container.database.messageDao().updateWorkedMeta(assistantMsgId, workedSec, "เกิดข้อผิดพลาด")
                 }
             } finally {
+                _activeWorkStatus.value = ""
+                _activeWorkStartedAtMs.value = 0L
                 _isStreaming.value = false
             }
         }
@@ -794,6 +912,9 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                     createdAt = now + 1
                 )
             )
+            val groupStartedAtMs = System.currentTimeMillis()
+            _activeWorkStartedAtMs.value = groupStartedAtMs
+            _activeWorkStatus.value = "กำลังปรึกษาทีม AI..."
             _activeConversationId.value = convId
             _isStreaming.value = true
 
@@ -979,7 +1100,13 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 }
 
                 val finalContent = builder.toString()
+                val workedSec = ((System.currentTimeMillis() - groupStartedAtMs) / 1000L).toInt().coerceAtLeast(1)
                 container.database.messageDao().updateContent(assistantMsgId, finalContent)
+                container.database.messageDao().updateWorkedMeta(
+                    assistantMsgId,
+                    workedSec,
+                    "Group: ${runnableMembers.size} models"
+                )
                 container.database.conversationDao().upsert(
                     ConversationEntity(
                         id = convId,
@@ -1004,11 +1131,15 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val workedSec = ((System.currentTimeMillis() - groupStartedAtMs) / 1000L).toInt().coerceAtLeast(1)
                 container.database.messageDao().updateContent(
                     assistantMsgId,
                     "⚠️ ${e.localizedMessage ?: "Group request failed"}"
                 )
+                container.database.messageDao().updateWorkedMeta(assistantMsgId, workedSec, "เกิดข้อผิดพลาด")
             } finally {
+                _activeWorkStatus.value = ""
+                _activeWorkStartedAtMs.value = 0L
                 _isStreaming.value = false
             }
         }
@@ -1054,9 +1185,10 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         baseHistory: List<MessageEntity>,
         systemPrompt: String,
         initialReply: String,
+        toolStepsOut: MutableList<String>,
         onProgress: (String) -> Unit
     ): String {
-        val callBlockRegex = Regex("```(?:(mcp_call|desktop_call)\\s*\\n?([\\s\\S]*?)```)", RegexOption.IGNORE_CASE)
+        val callBlockRegex = Regex("```(?:(mcp_call|desktop_call|zip_call)\\s*\\n?([\\s\\S]*?)```)", RegexOption.IGNORE_CASE)
         var currentReply = initialReply
         val logBuilder = StringBuilder()
         var workingHistory = baseHistory
@@ -1068,6 +1200,63 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             val parsed = runCatching { org.json.JSONObject(jsonRaw) }.getOrNull()
                 ?: return@runMcpToolLoopIfRequested if (logBuilder.isEmpty()) currentReply else "$logBuilder\n\n$currentReply"
 
+            if (blockType == "zip_call") {
+                val action = parsed.optString("action").trim().lowercase()
+                val statusText = when (action) {
+                    "unzip", "extract" -> "กำลังแตกไฟล์ ZIP..."
+                    "zip", "compress" -> "กำลังบีบอัดไฟล์..."
+                    else -> "กำลังตรวจสอบไฟล์ใน Workspace..."
+                }
+                _activeWorkStatus.value = statusText
+                onProgress("$logBuilder\n> 📦 $statusText")
+                val zipRes = runCatching {
+                    when (action) {
+                        "zip", "compress" -> {
+                            val arr = parsed.optJSONArray("sources")
+                            val sources = buildList {
+                                if (arr != null) {
+                                    for (i in 0 until arr.length()) {
+                                        arr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                                    }
+                                }
+                                val single = parsed.optString("source").ifBlank { parsed.optString("path") }
+                                if (isEmpty() && single.isNotBlank()) add(single)
+                            }
+                            val output = parsed.optString("output").ifBlank { parsed.optString("zipPath") }
+                                .ifBlank { "archive_${System.currentTimeMillis()}.zip" }
+                            val res = container.zipFileTool.compress(sources, output)
+                            "Compressed ${res.entryCount} files (${res.totalBytes} bytes) -> ${res.archivePath}\nEntries: ${res.entries.take(20).joinToString(", ")}"
+                        }
+                        "unzip", "extract" -> {
+                            val zipPath = parsed.optString("zipPath").ifBlank { parsed.optString("path") }
+                            val destDir = parsed.optString("destDir").ifBlank { parsed.optString("output") }
+                                .ifBlank { "extracted_${System.currentTimeMillis()}" }
+                            val res = container.zipFileTool.extract(zipPath, destDir)
+                            "Extracted ${res.entryCount} files (${res.totalBytes} bytes) -> $destDir\nFiles: ${res.entries.take(20).joinToString(", ")}"
+                        }
+                        else -> {
+                            val sub = parsed.optString("path")
+                            val list = container.zipFileTool.listWorkspaceFiles(sub)
+                            if (list.isEmpty()) "(workspace empty)" else list.joinToString("\n")
+                        }
+                    }
+                }
+                val outText = zipRes.fold(onSuccess = { it.take(6000) }, onFailure = { "Error: ${it.localizedMessage}" })
+                val icon = if (zipRes.isSuccess) "✅" else "⚠️"
+                logBuilder.appendLine("> $icon **ZIP `$action`** executed")
+                toolStepsOut.add("ZIP: $action")
+                _activeWorkStatus.value = "กำลังเขียนคำตอบ..."
+                onProgress("$logBuilder\n\n⏳ กำลังสรุปผลลัพธ์...")
+                workingHistory = workingHistory + listOf(
+                    MessageEntity(id = "zip_ai_$step", conversationId = baseHistory.firstOrNull()?.conversationId.orEmpty(), role = "assistant", content = currentReply),
+                    MessageEntity(id = "zip_res_$step", conversationId = baseHistory.firstOrNull()?.conversationId.orEmpty(), role = "user", content = "Local ZIP tool result for $action:\n```\n$outText\n```\nNow answer the user clearly in their language.")
+                )
+                val followUp = container.aiClient.streamChat(provider = provider, modelId = modelId, apiKey = apiKey, history = workingHistory, systemPrompt = systemPrompt, onDelta = {})
+                if (followUp.fullText.isBlank()) return "$logBuilder\n\n```\n${outText.take(2000)}\n```"
+                currentReply = followUp.fullText
+                return@repeat
+            }
+
             if (blockType == "desktop_call") {
                 val action = parsed.optString("action").ifBlank { parsed.optString("tool") }.trim()
                 val args = parsed.optJSONObject("arguments") ?: parsed.optJSONObject("args") ?: parsed
@@ -1076,6 +1265,12 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 if (action.isBlank() || bridgeUrl.isBlank() || bridgeToken.isBlank()) {
                     logBuilder.appendLine("> ⚠️ PC Companion ยังไม่ได้เชื่อมต่อ")
                     return "$logBuilder\n\n$currentReply"
+                }
+                _activeWorkStatus.value = when (action.lowercase()) {
+                    "zip_files", "zip" -> "กำลังบีบอัดไฟล์บนคอม..."
+                    "unzip_file", "unzip", "extract_zip" -> "กำลังแตกไฟล์ ZIP บนคอม..."
+                    "search_files" -> "กำลังค้นหาไฟล์บนคอม..."
+                    else -> "กำลังส่งคำสั่งไปคอม..."
                 }
                 onProgress("$logBuilder\n> 💻 กำลังสั่งงานคอม: **`$action`**...")
                 val desktopRes = DesktopBridgeClient.executeCommand(
@@ -1091,6 +1286,8 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 val icon = if (desktopRes.isSuccess) "✅" else "⚠️"
                 logBuilder.appendLine("> $icon **PC Companion → `$action`** executed")
+                toolStepsOut.add("PC: $action")
+                _activeWorkStatus.value = "กำลังเขียนคำตอบ..."
                 onProgress("$logBuilder\n\n⏳ กำลังวิเคราะห์ผลลัพธ์จากคอมพิวเตอร์...")
                 workingHistory = workingHistory + listOf(
                     MessageEntity(
@@ -1146,6 +1343,7 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 if (logBuilder.isNotEmpty()) appendLine(logBuilder)
                 appendLine("> 🔌 Running MCP tool **${server.name} → `$toolName`**...")
             }
+            _activeWorkStatus.value = "กำลังเรียกเครื่องมือ MCP..."
             onProgress(runningNote)
 
             val toolRes = callMcpTool(server, toolName, argsJson)
@@ -1155,6 +1353,8 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
             )
             val statusIcon = if (toolRes.isSuccess) "✅" else "⚠️"
             logBuilder.appendLine("> $statusIcon **${server.name} → `$toolName`** executed")
+            toolStepsOut.add("MCP: $toolName")
+            _activeWorkStatus.value = "กำลังเขียนคำตอบ..."
             onProgress("$logBuilder\n\n⏳ กำลังวิเคราะห์ผลลัพธ์จาก MCP...")
 
             workingHistory = workingHistory + listOf(
@@ -1266,11 +1466,16 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
                 appendLine("You can control the user's paired computer (cross-version compatible, LAN or remote HTTPS tunnel). Browser Extension connected: $extReady.")
                 appendLine("To execute an action on the user's PC, emit ONE fenced block:")
                 appendLine("```desktop_call")
-                appendLine("{\"action\":\"search_files|read_file|write_file|open_url|open_app|browser\",\"arguments\":{}}")
+                appendLine("{\"action\":\"search_files|read_file|write_file|zip_files|unzip_file|open_url|open_app|browser\",\"arguments\":{}}")
                 appendLine("```")
-                appendLine("Actions: search_files({query}), read_file({path}), write_file({path,content}), open_url({url}), open_app({app:vscode|chrome|edge|notepad|explorer|terminal|calculator}), browser({action:read_page|list_tabs|open_tab|switch_tab|click|type|scroll|back|forward|reload, url?, selector?, text?, direction?, tabId?}).")
+                appendLine("Actions: search_files({query}), read_file({path}), write_file({path,content}), zip_files({sources:[...],output}), unzip_file({zipPath,destDir}), open_url({url}), open_app({app:vscode|chrome|edge|notepad|explorer|terminal|calculator}), browser({action:read_page|list_tabs|open_tab|switch_tab|click|type|scroll|back|forward|reload, url?, selector?, text?, direction?, tabId?}).")
                 appendLine("Wait for the real result before replying.")
             }
+            appendLine("\n### On-Device ZIP Archive Tool")
+            appendLine("You can also compress, extract, or list `.zip` files in the app workspace using ONE fenced block:")
+            appendLine("```zip_call")
+            appendLine("{\"action\":\"zip|unzip|list\",\"sources\":[\"file.txt\"],\"output\":\"out.zip\",\"zipPath\":\"archive.zip\",\"destDir\":\"out_folder\"}")
+            appendLine("```")
             if (workspaceContext.isNotBlank()) {
                 appendLine("\n$workspaceContext")
             }
@@ -1939,10 +2144,6 @@ class OmniViewModel(private val container: AppContainer) : ViewModel() {
         if (currentState is UpdateUiState.Checking || currentState is UpdateUiState.Downloading) return
         viewModelScope.launch {
             val repo = container.preferences.prefsFlow.first().updateRepoUrl.trim()
-            if (repo.isBlank()) {
-                if (manual) _updateState.value = UpdateUiState.Idle
-                return@launch
-            }
             _updateState.value = UpdateUiState.Checking
             val result = container.appUpdateManager.checkForUpdates(repo, BuildConfig.VERSION_NAME)
             val now = System.currentTimeMillis()

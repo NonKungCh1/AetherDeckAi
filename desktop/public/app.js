@@ -440,6 +440,30 @@
     wrap.appendChild(chip);
   }
 
+  function createHistoryClockIcon() {
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "13");
+    svg.setAttribute("height", "13");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.9");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    const p1 = document.createElementNS(svgNS, "path");
+    p1.setAttribute("d", "M3 12a9 9 0 1 0 3-6.7L3 8");
+    const p2 = document.createElementNS(svgNS, "path");
+    p2.setAttribute("d", "M3 3v5h5");
+    const p3 = document.createElementNS(svgNS, "path");
+    p3.setAttribute("d", "M12 7v5l3 2");
+    svg.appendChild(p1);
+    svg.appendChild(p2);
+    svg.appendChild(p3);
+    return svg;
+  }
+
   function renderMessages() {
     const welcome = document.getElementById("welcomeScreen");
     const box = document.getElementById("chatMessages");
@@ -453,6 +477,16 @@
     box.classList.remove("hidden");
     state.messages.forEach((m) => {
       const row = el("div", `msg-row ${m.role === "user" ? "user" : m.isError ? "error" : "assistant"}`);
+      if (m.pending) {
+        const liveWrap = el("div", "msg-live-row");
+        liveWrap.appendChild(createHistoryClockIcon());
+        const liveText = el("span", "msg-live-text", m.liveLabel || "กำลังคิด... (0s)");
+        liveText.dataset.livePending = "1";
+        liveWrap.appendChild(liveText);
+        row.appendChild(liveWrap);
+        box.appendChild(row);
+        return;
+      }
       row.appendChild(el("div", "msg-bubble", m.content || ""));
       if (Array.isArray(m.toolSteps) && m.toolSteps.length > 0) {
         const steps = el("div", "tool-steps");
@@ -461,6 +495,22 @@
           steps.appendChild(el("span", `tool-chip ${ok ? "ok" : "fail"}`, `${ok ? "✓" : "✕"} ${st.tool}`));
         });
         row.appendChild(steps);
+      }
+      if (m.role === "assistant" && !m.isError && typeof m.workedSeconds === "number" && m.workedSeconds >= 0) {
+        const hasSummary = Boolean(m.statusSummary && String(m.statusSummary).trim());
+        const workedRow = el("button", "msg-worked-row" + (hasSummary ? " clickable" : ""));
+        workedRow.type = "button";
+        workedRow.appendChild(createHistoryClockIcon());
+        workedRow.appendChild(el("span", "", `Worked for ${Math.round(m.workedSeconds)}s`));
+        const summaryEl = hasSummary ? el("div", "msg-step-summary hidden", m.statusSummary) : null;
+        if (hasSummary && summaryEl) {
+          workedRow.title = "คลิกเพื่อดูสรุปการทำงาน";
+          workedRow.addEventListener("click", () => {
+            summaryEl.classList.toggle("hidden");
+          });
+        }
+        row.appendChild(workedRow);
+        if (summaryEl) row.appendChild(summaryEl);
       }
       if (m.meta) row.appendChild(el("div", "msg-meta", m.meta));
       box.appendChild(row);
@@ -501,30 +551,69 @@
     if (text === "/editor") { input.value = ""; return setView("editor"); }
 
     input.value = "";
-    state.messages.push({ role: "user", content: text });
+    const userMsg = {
+      id: "msg_" + Date.now() + "_u",
+      role: "user",
+      content: text,
+      createdAt: Date.now()
+    };
+    const pendingMsg = {
+      id: "msg_pending_" + Date.now(),
+      role: "assistant",
+      pending: true,
+      liveLabel: "กำลังคิด... (0s)",
+      content: ""
+    };
+    state.messages.push(userMsg);
+    state.messages.push(pendingMsg);
     renderMessages();
 
     const sendBtn = document.getElementById("sendMessageBtn");
     state.sending = true;
     sendBtn.disabled = true;
+    const startedAt = Date.now();
+    const liveTimer = setInterval(() => {
+      const sec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+      pendingMsg.liveLabel = `กำลังทำงาน... (${sec}s)`;
+      const liveEl = document.querySelector('[data-live-pending="1"]');
+      if (liveEl) liveEl.textContent = pendingMsg.liveLabel;
+    }, 1000);
+
     try {
       const activeFile = state.attachedFile
         ? { path: state.attachedFile.path, content: state.attachedFile.content }
         : null;
+      const historyPayload = state.messages
+        .filter((m) => !m.pending && !m.isError)
+        .map((m) => ({ role: m.role, content: m.content }));
       const res = await bridge.invoke("ai:chat", {
-        messages: state.messages.map((m) => ({ role: m.role, content: m.content })),
+        messages: historyPayload,
         activeFile
       });
+      const elapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+      state.messages = state.messages.filter((m) => !m.pending);
       state.messages.push({
+        id: "msg_" + Date.now() + "_a",
         role: "assistant",
         content: res.reply || "(empty reply)",
         toolSteps: res.toolSteps || [],
+        workedSeconds: typeof res.workedSeconds === "number" ? res.workedSeconds : elapsedSec,
+        statusSummary: res.statusSummary || "",
+        createdAt: Date.now(),
         meta: `${res.provider} · ${res.model}`
       });
       await persistConversation();
     } catch (err) {
-      state.messages.push({ role: "assistant", isError: true, content: err.message || "ส่งข้อความไม่สำเร็จ" });
+      state.messages = state.messages.filter((m) => !m.pending);
+      state.messages.push({
+        id: "msg_" + Date.now() + "_e",
+        role: "assistant",
+        isError: true,
+        content: err.message || "ส่งข้อความไม่สำเร็จ",
+        createdAt: Date.now()
+      });
     } finally {
+      clearInterval(liveTimer);
       state.sending = false;
       sendBtn.disabled = false;
       renderMessages();
@@ -740,6 +829,22 @@
     const syncPaneAiEl = document.getElementById("syncMobileAiSummaryText");
     if (syncPaneAiEl) syncPaneAiEl.textContent = syncMsg;
 
+    const cs = state.status.cloudSync || {};
+    const csBadge = document.getElementById("cloudSyncAccountBadge");
+    const csText = document.getElementById("cloudSyncStatusText");
+    if (csBadge) {
+      csBadge.textContent = cs.enabled ? "Connected" : "Sign-In Needed";
+      csBadge.classList.toggle("online", Boolean(cs.enabled));
+    }
+    if (csText) {
+      if (cs.enabled) {
+        const lastTxt = cs.lastSyncAt ? ` · ซิงก์ล่าสุด ${relativeTime(cs.lastSyncAt)}` : " · พร้อมซิงก์แชทและเชื่อมมือถือ";
+        csText.textContent = `บัญชี ${cs.email || state.status.accountEmail}${lastTxt}${cs.error ? ` (${cs.error})` : ""}`;
+      } else {
+        csText.textContent = "เข้าสู่ระบบด้วยบัญชี Google เดียวกับแอปมือถือ เพื่อให้คอมและมือถือเชื่อมกันและซิงก์แชทอัตโนมัติโดยไม่ต้องกรอก IP หรือ Token";
+      }
+    }
+
     document.getElementById("extensionStatusDetail").textContent = state.status.extensionConnected
       ? `เชื่อมต่อแล้ว (${state.status.extensionInfo?.browser || "Chrome/Edge"} v${state.status.extensionInfo?.version || ""})`
       : "ยังไม่เชื่อมต่อ — โหลดโฟลเดอร์ browser-extension ใน Chrome/Edge แล้ววาง Pairing Token";
@@ -846,6 +951,34 @@
       state.convSearch = e.target.value;
       renderConversations();
     });
+    const runManualCloudSync = async (btnEl) => {
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await bridge.invoke("conversations:sync");
+        if (Array.isArray(res.conversations)) state.conversations = res.conversations;
+        if (res.cloudSync) state.status.cloudSync = res.cloudSync;
+        if (state.activeConvId) {
+          const updated = state.conversations.find((c) => c.id === state.activeConvId);
+          if (updated && Array.isArray(updated.messages) && !state.sending) {
+            state.messages = updated.messages.slice();
+            renderMessages();
+          }
+        }
+        renderConversations();
+        if (!document.getElementById("settingsModal").classList.contains("hidden")) fillSettingsFields();
+        if (res.ok) toast(`ซิงก์แชทกับบัญชีสำเร็จ (${state.conversations.length} บทสนทนา)`);
+        else toast(res.error || "ซิงก์แชทไม่สำเร็จ", true);
+      } catch (err) {
+        toast(err.message || "ซิงก์แชทไม่สำเร็จ", true);
+      } finally {
+        if (btnEl) btnEl.disabled = false;
+      }
+    };
+    const syncConvsBtn = document.getElementById("syncConvsBtn");
+    if (syncConvsBtn) syncConvsBtn.addEventListener("click", () => runManualCloudSync(syncConvsBtn));
+    const syncNowSettingsBtn = document.getElementById("syncNowSettingsBtn");
+    if (syncNowSettingsBtn) syncNowSettingsBtn.addEventListener("click", () => runManualCloudSync(syncNowSettingsBtn));
+
     document.getElementById("convFilterBtn").addEventListener("click", () => {
       state.convSearch = "";
       document.getElementById("sidebarSearchInput").value = "";
@@ -917,6 +1050,7 @@
           if (gs === "success") {
             stopGooglePoll();
             toast(`เข้าสู่ระบบด้วย Google สำเร็จ (${st.auth?.email || ""})`);
+            refreshStatus().catch(() => {});
           } else if (gs === "error" || gs === "idle") {
             stopGooglePoll();
           }
@@ -1120,6 +1254,12 @@
       renderWelcome();
       toast("บันทึกโปรไฟล์และแหล่งอัปเดตแล้ว");
     });
+    const updateAdvToggle = document.getElementById("updateAdvancedToggleBtn");
+    if (updateAdvToggle) {
+      updateAdvToggle.addEventListener("click", () => {
+        document.getElementById("updateAdvancedPane").classList.toggle("hidden");
+      });
+    }
     let pendingDesktopDownloadUrl = "";
     document.getElementById("checkDesktopUpdateBtn").addEventListener("click", async () => {
       const btn = document.getElementById("checkDesktopUpdateBtn");
@@ -1130,7 +1270,9 @@
       dlBtn.classList.add("hidden");
       statusEl.textContent = "กำลังตรวจสอบเวอร์ชันใหม่...";
       try {
-        state.status = await bridge.invoke("account:save", { updateSourceUrl: urlVal });
+        if (urlVal !== (state.status.updateSourceUrl || "")) {
+          state.status = await bridge.invoke("account:save", { updateSourceUrl: urlVal });
+        }
         const res = await bridge.invoke("updates:check", { sourceUrl: urlVal });
         if (res.status === "available") {
           pendingDesktopDownloadUrl = res.downloadUrl || res.pageUrl || "";
@@ -1271,6 +1413,7 @@
     setInterval(() => {
       bridge.invoke("status").then((st) => {
         const prevSyncAt = state.status.syncedAt || 0;
+        const prevCloudSyncAt = state.status.cloudSync?.lastSyncAt || 0;
         state.status = st;
         if (st.ai) state.aiConfig = st.ai;
         renderBadges();
@@ -1279,6 +1422,20 @@
           toast(`ซิงก์โมเดล AI จากมือถือแล้ว (${st.syncedModelCount || 0} โมเดล)`);
           const pop = document.getElementById("modelPickerPopover");
           if (pop && !pop.classList.contains("hidden")) renderModelPicker();
+        }
+        if ((st.cloudSync?.lastSyncAt || 0) !== prevCloudSyncAt && !state.sending) {
+          bridge.invoke("conversations:list").then((res) => {
+            if (!Array.isArray(res.conversations)) return;
+            state.conversations = res.conversations;
+            renderConversations();
+            if (state.activeConvId) {
+              const updated = state.conversations.find((c) => c.id === state.activeConvId);
+              if (updated && Array.isArray(updated.messages) && updated.messages.length > state.messages.length) {
+                state.messages = updated.messages.slice();
+                renderMessages();
+              }
+            }
+          }).catch(() => {});
         }
       }).catch(() => {});
     }, 5000);
