@@ -155,7 +155,41 @@ function escapeHtml(raw) {
     .replace(/'/g, "&#39;");
 }
 
+const DEFAULT_FIREBASE_WEB_CONFIG = {
+  apiKey: "AIzaSyAn7fHu-krOXLB3W-LpV_oIatwxEKGtG0c",
+  authDomain: "gen-lang-client-0383610790.firebaseapp.com",
+  projectId: "gen-lang-client-0383610790"
+};
+
+function getFirebaseWebConfig() {
+  const custom = config.firebaseAuth || {};
+  return {
+    apiKey: String(process.env.FIREBASE_API_KEY || custom.apiKey || DEFAULT_FIREBASE_WEB_CONFIG.apiKey).trim(),
+    authDomain: String(process.env.FIREBASE_AUTH_DOMAIN || custom.authDomain || DEFAULT_FIREBASE_WEB_CONFIG.authDomain).trim(),
+    projectId: String(process.env.FIREBASE_PROJECT_ID || custom.projectId || DEFAULT_FIREBASE_WEB_CONFIG.projectId).trim()
+  };
+}
+
+let pendingFirebaseAuth = { state: "", expiresAt: 0, timer: null };
+
+function closePendingFirebaseAuth() {
+  if (pendingFirebaseAuth.timer) {
+    clearTimeout(pendingFirebaseAuth.timer);
+    pendingFirebaseAuth.timer = null;
+  }
+  pendingFirebaseAuth.state = "";
+  pendingFirebaseAuth.expiresAt = 0;
+}
+
+function verifyFirebaseState(incoming) {
+  if (!pendingFirebaseAuth.state || Date.now() > pendingFirebaseAuth.expiresAt) return false;
+  const a = Buffer.from(String(incoming || ""));
+  const b = Buffer.from(pendingFirebaseAuth.state);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 function closePendingGoogleOAuth() {
+  closePendingFirebaseAuth();
   if (pendingGoogleOAuth.timer) {
     clearTimeout(pendingGoogleOAuth.timer);
     pendingGoogleOAuth.timer = null;
@@ -174,6 +208,8 @@ function getAuthSummary() {
   const sess = accountsStore.session;
   const record = sess && sess.email ? accountsStore.accounts[sess.email] : null;
   const gCfg = getGoogleOAuthConfig();
+  const fbCfg = getFirebaseWebConfig();
+  const hasFirebase = Boolean(fbCfg.apiKey && fbCfg.authDomain && fbCfg.projectId);
   return {
     loggedIn: Boolean(record),
     provider: record ? (record.provider || "email") : "",
@@ -181,12 +217,168 @@ function getAuthSummary() {
     displayName: record ? (record.displayName || sess.displayName || "") : "",
     picture: record && isSafeGoogleAvatar(record.picture) ? record.picture : "",
     accountCount: Object.keys(accountsStore.accounts).length,
-    googleConfigured: gCfg.configured,
+    googleConfigured: gCfg.configured || hasFirebase,
+    googleMode: gCfg.configured ? "custom_oauth" : "firebase",
+    firebaseProjectId: fbCfg.projectId,
     googleClientId: gCfg.clientId,
     googleHasSecret: gCfg.hasClientSecret,
     googleStatus: googleAuthState.status,
     googleError: googleAuthState.error
   };
+}
+
+function renderFirebaseGooglePageHtml(stateToken) {
+  const fbCfg = getFirebaseWebConfig();
+  const safeCfgJson = JSON.stringify(fbCfg).replace(/</g, "\\u003c");
+  const safeStateJson = JSON.stringify(String(stateToken || "")).replace(/</g, "\\u003c");
+  return `<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>เข้าสู่ระบบด้วย Google — AetherDeckAi</title>
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#080b10;color:#f1f5f9;font-family:"Segoe UI",system-ui,sans-serif;padding:24px;box-sizing:border-box}
+    .card{width:100%;max-width:420px;padding:30px 26px;border-radius:18px;background:#111521;border:1px solid rgba(255,255,255,.12);text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+    h1{font-size:21px;margin:0 0 8px}
+    p{font-size:13.5px;color:rgba(226,232,240,.78);line-height:1.55;margin:0 0 20px}
+    .gbtn{width:100%;display:flex;align-items:center;justify-content:center;gap:10px;padding:12px 16px;border-radius:12px;border:none;background:#fff;color:#111827;font-size:15px;font-weight:600;cursor:pointer;transition:transform .08s,opacity .15s}
+    .gbtn:hover{opacity:.94}
+    .gbtn:active{transform:scale(.99)}
+    .gbtn:disabled{opacity:.55;cursor:not-allowed}
+    .status{margin-top:16px;font-size:13px;line-height:1.5;padding:10px 12px;border-radius:10px;display:none}
+    .status.ok{display:block;background:rgba(16,185,129,.14);border:1px solid rgba(52,211,153,.35);color:#6ee7b7}
+    .status.err{display:block;background:rgba(239,68,68,.14);border:1px solid rgba(248,113,113,.35);color:#fca5a5}
+    .status.info{display:block;background:rgba(139,92,246,.14);border:1px solid rgba(167,139,250,.35);color:#ddd6fe}
+    .foot{margin-top:18px;font-size:11.5px;color:rgba(148,163,184,.72)}
+  </style>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+</head>
+<body>
+  <div class="card">
+    <h1>บัญชี AetherDeckAi</h1>
+    <p>เข้าสู่ระบบด้วยบัญชี Google เดียวกับแอปมือถือ<br/>ไม่ต้องตั้งค่า OAuth Client ID หรือ Secret</p>
+    <button class="gbtn" id="googleBtn" type="button">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+        <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.58-5.17 3.58-8.83z"/>
+        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.9l-3.88-3c-1.08.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.27v3.1A12 12 0 0 0 12 24z"/>
+        <path fill="#FBBC05" d="M5.28 14.3a7.18 7.18 0 0 1 0-4.6V6.6H1.27a12 12 0 0 0 0 10.8l4.01-3.1z"/>
+        <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.6 4.58 1.79l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.6l4.01 3.1c.95-2.84 3.6-4.95 6.72-4.95z"/>
+      </svg>
+      <span>เลือกบัญชี Google</span>
+    </button>
+    <div id="statusBox" class="status"></div>
+    <div class="foot">Firebase Auth · ${escapeHtml(fbCfg.projectId)}</div>
+  </div>
+  <script>
+    (function(){
+      var fbConfig = ${safeCfgJson};
+      var stateToken = ${safeStateJson};
+      var btn = document.getElementById("googleBtn");
+      var statusBox = document.getElementById("statusBox");
+      function show(cls, msg){ statusBox.className = "status " + cls; statusBox.textContent = msg; }
+      function mapErr(err){
+        var code = (err && err.code) || "";
+        if (code === "auth/popup-blocked") return "เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป — กดอนุญาตป๊อปอัปแล้วกดปุ่มอีกครั้ง";
+        if (code === "auth/popup-closed-by-user") return "คุณปิดหน้าต่างเลือกบัญชีก่อนเสร็จสิ้น";
+        if (code === "auth/unauthorized-domain") return "โดเมน localhost ยังไม่ได้รับอนุญาตใน Firebase Authentication";
+        if (code === "auth/operation-not-allowed") return "ยังไม่ได้เปิด Google Sign-In ใน Firebase Console";
+        return (err && (err.message || err.code)) || "เข้าสู่ระบบไม่สำเร็จ";
+      }
+      async function reportError(msg){
+        try {
+          await fetch("/api/auth/firebase-callback", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ state: stateToken, error: String(msg || "Sign-in cancelled") })
+          });
+        } catch (_e) {}
+      }
+      if (!window.firebase) {
+        show("err", "โหลด Firebase Auth SDK ไม่สำเร็จ — กรุณาตรวจสอบอินเทอร์เน็ต");
+        btn.disabled = true;
+        return;
+      }
+      firebase.initializeApp(fbConfig);
+      var provider = new firebase.auth.GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      btn.addEventListener("click", async function(){
+        btn.disabled = true;
+        show("info", "กำลังเปิดหน้าเลือกบัญชี Google...");
+        try {
+          var result = await firebase.auth().signInWithPopup(provider);
+          var idToken = await result.user.getIdToken(true);
+          var resp = await fetch("/api/auth/firebase-callback", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ state: stateToken, idToken: idToken })
+          });
+          var data = await resp.json().catch(function(){ return {}; });
+          if (!resp.ok || !data.ok) {
+            throw new Error(data.error || ("HTTP " + resp.status));
+          }
+          show("ok", "เข้าสู่ระบบสำเร็จ (" + (data.email || "") + ") — ปิดแท็บนี้แล้วกลับไปที่โปรแกรม AetherDeckAi ได้เลย");
+        } catch (err) {
+          var msg = mapErr(err);
+          show("err", msg);
+          btn.disabled = false;
+          if (!err || err.code !== "auth/popup-blocked") await reportError(msg);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>`;
+}
+
+async function verifyFirebaseIdToken(idToken) {
+  const fbCfg = getFirebaseWebConfig();
+  const resp = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(fbCfg.apiKey)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ idToken: String(idToken || "") })
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !Array.isArray(data.users) || !data.users[0]) {
+    const errMsg = String(data?.error?.message || `Firebase verify HTTP ${resp.status}`);
+    throw new Error(`ตรวจสอบโทเคน Google ไม่สำเร็จ: ${errMsg}`);
+  }
+  const u = data.users[0];
+  const email = normalizeEmail(u.email);
+  if (!isValidEmail(email)) throw new Error("ไม่พบอีเมลที่ยืนยันแล้วจากบัญชี Google");
+  return {
+    uid: String(u.localId || ""),
+    email,
+    displayName: String(u.displayName || email.split("@")[0] || "User").trim().slice(0, 40),
+    picture: isSafeGoogleAvatar(u.photoUrl) ? String(u.photoUrl) : ""
+  };
+}
+
+function startFirebaseGoogleFlow({ skipOpenBrowser = false } = {}) {
+  const fbCfg = getFirebaseWebConfig();
+  if (!fbCfg.apiKey || !fbCfg.authDomain || !fbCfg.projectId) {
+    throw new Error("ไม่พบค่า Firebase Auth ในโปรแกรม");
+  }
+  closePendingGoogleOAuth();
+  const stateToken = crypto.randomBytes(24).toString("hex");
+  pendingFirebaseAuth = {
+    state: stateToken,
+    expiresAt: Date.now() + 300_000,
+    timer: setTimeout(() => {
+      if (googleAuthState.status === "pending") {
+        googleAuthState = { status: "error", error: "หมดเวลารอการเข้าสู่ระบบจากเบราว์เซอร์ (5 นาที)", startedAt: Date.now() };
+      }
+      closePendingFirebaseAuth();
+    }, 300_000)
+  };
+  googleAuthState = { status: "pending", error: "", startedAt: Date.now() };
+  const authPageUrl = `http://localhost:${PORT}/auth/google?state=${encodeURIComponent(stateToken)}`;
+  if (!skipOpenBrowser) {
+    try { openUrlNative(authPageUrl); } catch { /* ignore */ }
+  }
+  logAction("auth_google_start", "Opened Firebase Google Sign-In in system browser");
+  return { ok: true, pending: true, mode: "firebase", authPageUrl, auth: getAuthSummary() };
 }
 
 function renderOAuthCallbackHtml(ok, title, message) {
@@ -1276,10 +1468,13 @@ export async function handleLocalCall(action, payload = {}) {
       return { ok: true, auth: getAuthSummary(), status: getStatusSnapshot(true) };
     }
     case "auth:googleStart":
-      return startGoogleOAuthFlow({ skipOpenBrowser: Boolean(payload.skipOpenBrowser) });
+      if (getGoogleOAuthConfig().configured && !payload.useFirebase) {
+        return startGoogleOAuthFlow({ skipOpenBrowser: Boolean(payload.skipOpenBrowser) });
+      }
+      return startFirebaseGoogleFlow({ skipOpenBrowser: Boolean(payload.skipOpenBrowser) });
     case "auth:googleCancel":
       closePendingGoogleOAuth();
-      googleAuthState = { status: "idle", error: "", startedAt: 0 };
+      googleAuthState = { status: "idle", error: "", startedAt: Date.now() };
       return { ok: true, auth: getAuthSummary(), status: getStatusSnapshot(true) };
     case "auth:register": {
       const email = normalizeEmail(payload.email);
@@ -1888,6 +2083,66 @@ export function startApiBridge() {
           extensionConnected: isExtensionConnected(), platform: process.platform,
           allowedApps: Object.keys(APP_COMMANDS)
         });
+        return;
+      }
+      const isLoopbackReq = req.socket.remoteAddress === "127.0.0.1" || req.socket.remoteAddress === "::1" || req.socket.remoteAddress === "::ffff:127.0.0.1";
+      if (pathname === "/auth/google" && req.method === "GET") {
+        if (!isLoopbackReq) {
+          res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Loopback access only");
+          return;
+        }
+        const stParam = String(urlObj.searchParams.get("state") || "");
+        if (!verifyFirebaseState(stParam)) {
+          res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
+          res.end(renderOAuthCallbackHtml(false, "ลิงก์เข้าสู่ระบบหมดอายุ", "กรุณากดปุ่ม ดำเนินการต่อด้วย Google ในโปรแกรม AetherDeckAi ใหม่อีกครั้ง"));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(renderFirebaseGooglePageHtml(stParam));
+        return;
+      }
+      if (pathname === "/api/auth/firebase-callback" && req.method === "POST") {
+        if (!isLoopbackReq) { sendJson(res, 403, { ok: false, error: "Loopback access only" }); return; }
+        const body = await readJsonBody(req, 64 * 1024);
+        if (!verifyFirebaseState(body.state)) {
+          sendJson(res, 400, { ok: false, error: "ลิงก์เข้าสู่ระบบหมดอายุหรือไม่ถูกต้อง กรุณาลองใหม่" });
+          return;
+        }
+        closePendingFirebaseAuth();
+        if (body.error) {
+          googleAuthState = { status: "error", error: String(body.error).slice(0, 240), startedAt: Date.now() };
+          sendJson(res, 200, { ok: false, error: googleAuthState.error });
+          return;
+        }
+        const verified = await verifyFirebaseIdToken(body.idToken);
+        const prev = accountsStore.accounts[verified.email] || {};
+        accountsStore.accounts[verified.email] = {
+          ...prev,
+          email: verified.email,
+          displayName: verified.displayName,
+          provider: "google",
+          authSource: "firebase",
+          firebaseUid: verified.uid,
+          picture: verified.picture,
+          createdAt: prev.createdAt || Date.now()
+        };
+        accountsStore.session = {
+          email: verified.email,
+          displayName: verified.displayName,
+          provider: "google",
+          authSource: "firebase",
+          firebaseUid: verified.uid,
+          loggedInAt: Date.now()
+        };
+        saveAccountsStore();
+        config.accountEmail = verified.email;
+        config.displayName = verified.displayName;
+        config.firebaseUid = verified.uid;
+        saveConfig();
+        googleAuthState = { status: "success", error: "", startedAt: Date.now() };
+        logAction("auth_google_firebase", `Signed in via Firebase Google: ${verified.email}`);
+        sendJson(res, 200, { ok: true, email: verified.email, displayName: verified.displayName });
         return;
       }
       const auth = isAuthorized(req);

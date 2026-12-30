@@ -315,7 +315,11 @@
       document.getElementById("authSignedInEmail").textContent = auth.email;
       setAvatarContent(document.getElementById("authSignedInAvatar"), name, auth.picture);
       const badge = document.getElementById("authSignedInProviderBadge");
-      if (badge) badge.textContent = auth.provider === "google" ? "Google Account" : "Email Account";
+      if (badge) {
+        badge.textContent = auth.provider === "google"
+          ? (auth.googleMode === "firebase" ? "Google Account (Firebase)" : "Google Account")
+          : "Email Account";
+      }
       return;
     }
 
@@ -954,10 +958,11 @@
         state.status.auth = res.auth;
         renderAuthModal();
         startGooglePoll();
-        toast("เปิดเบราว์เซอร์สำหรับเข้าสู่ระบบด้วย Google แล้ว");
+        toast(res.mode === "firebase"
+          ? "เปิดเบราว์เซอร์สำหรับเลือกบัญชี Google (เดียวกับมือถือ) แล้ว"
+          : "เปิดเบราว์เซอร์สำหรับเข้าสู่ระบบด้วย Google แล้ว");
       } catch (err) {
-        document.getElementById("authGoogleConfigPane").classList.remove("hidden");
-        errEl.textContent = err.message || "กรุณาตั้งค่า Google Desktop Client ID ก่อน";
+        errEl.textContent = err.message || "เริ่มเข้าสู่ระบบด้วย Google ไม่สำเร็จ";
         errEl.classList.remove("hidden");
       }
     });

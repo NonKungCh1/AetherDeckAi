@@ -12,7 +12,7 @@
     "version": "1.0.3-bata",
     "downloadUrl": "./downloads/AetherDeckAi-Desktop-1.0.3-bata.zip",
     "pageUrl": "./",
-    "notes": "AetherDeckAi Desktop 1.0.3-bata: Added ALL 148 OpenCode models + full cross-provider built-in catalog directly in the Desktop model picker (10 FREE models accurately badged), stopped excluding OpenCode media/embed models, fixed NSIS Setup installer build (MUI_HEADER_TEXT error), and hardened UTF-8 BOM + CRLF installer.nsh.",
-    "sizeBytes": 879328
+    "notes": "AetherDeckAi Desktop 1.0.3-bata: One-click Google Sign-In via Firebase Auth (same account as mobile, zero OAuth Client ID setup), ALL 148 OpenCode models + full cross-provider catalog, and fixed NSIS 6-page Setup installer.",
+    "sizeBytes": 882981
   }
 }

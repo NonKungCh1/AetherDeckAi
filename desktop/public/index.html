@@ -498,31 +498,11 @@
             <span id="authGoogleBtnLabel">ดำเนินการต่อด้วย Google</span>
           </button>
 
+          <p class="muted small mt-12">ใช้บัญชี Google เดียวกับแอปมือถือผ่าน Firebase Auth — ไม่ต้องตั้งค่า Client ID หรือ Secret</p>
+
           <div class="google-pending-box hidden" id="authGooglePendingBox">
-            <span class="muted small">เปิดหน้าต่างเบราว์เซอร์แล้ว — กรุณาเลือกบัญชี Google ของคุณ</span>
+            <span class="muted small">เปิดหน้าต่างเบราว์เซอร์แล้ว — กรุณากดเลือกบัญชี Google ของคุณ</span>
             <button class="btn-ghost sm" id="authGoogleCancelBtn" type="button">ยกเลิก</button>
-          </div>
-
-          <button class="link-toggle-btn mt-12" id="authGoogleConfigToggleBtn" type="button">
-            ⚙ ตั้งค่า Google Desktop OAuth Client ID (ตั้งครั้งแรกครั้งเดียว)
-          </button>
-
-          <div class="google-config-card hidden" id="authGoogleConfigPane">
-            <p class="muted small">
-              เพื่อให้ล็อกอิน Google ผ่านเบราว์เซอร์จริงบน Windows ได้ ให้สร้าง OAuth Client ชนิด <strong>Desktop app</strong> ใน Google Cloud Console แล้วนำ Client ID มาวางด้านล่าง
-            </p>
-            <label class="field mt-12">
-              <span>Google Desktop OAuth Client ID</span>
-              <input id="googleClientIdInput" type="text" placeholder="123456-abc.apps.googleusercontent.com" autocomplete="off" />
-            </label>
-            <label class="field mt-12">
-              <span>Client Secret (ถ้า Google ให้มา — เก็บในเครื่องเท่านั้น)</span>
-              <input id="googleClientSecretInput" type="password" placeholder="เว้นว่างได้หากต้องการคงค่าเดิม" autocomplete="off" />
-            </label>
-            <div class="btn-row mt-12">
-              <button class="btn-ghost sm" id="openGoogleConsoleBtn" type="button">เปิด Google Cloud Console</button>
-              <button class="btn-primary sm" id="saveGoogleConfigBtn" type="button">บันทึกค่า Google</button>
-            </div>
           </div>
 
           <div class="auth-divider"><span>หรือเข้าสู่ระบบด้วยอีเมล</span></div>
@@ -543,7 +523,29 @@
           <div class="form-actions mt-16">
             <button class="btn-primary full-width" id="authSubmitBtn" type="button">เข้าสู่ระบบ</button>
           </div>
-          <p class="muted small mt-12">ล็อกอิน Google ใช้มาตรฐาน OAuth 2.0 + PKCE ผ่านเบราว์เซอร์จริง ส่วนบัญชีอีเมลเข้ารหัสแบบ Salted Hash (scrypt) ไว้เฉพาะในเครื่องนี้</p>
+          <p class="muted small mt-12">ล็อกอิน Google ใช้ Firebase Auth เดียวกับแอปมือถือ ส่วนบัญชีอีเมลเข้ารหัสแบบ Salted Hash (scrypt) ไว้เฉพาะในเครื่องนี้</p>
+
+          <button class="link-toggle-btn mt-12" id="authGoogleConfigToggleBtn" type="button">
+            ⚙ ตั้งค่าขั้นสูง (ใช้ Google OAuth Client ID เอง)
+          </button>
+
+          <div class="google-config-card hidden" id="authGoogleConfigPane">
+            <p class="muted small">
+              ไม่จำเป็นต้องตั้งค่า — โปรแกรมใช้ Firebase Auth เดียวกับมือถือให้อัตโนมัติแล้ว ใช้ส่วนนี้เฉพาะกรณีต้องการกำหนด OAuth Client ชนิด <strong>Desktop app</strong> ของคุณเอง
+            </p>
+            <label class="field mt-12">
+              <span>Google Desktop OAuth Client ID</span>
+              <input id="googleClientIdInput" type="text" placeholder="123456-abc.apps.googleusercontent.com" autocomplete="off" />
+            </label>
+            <label class="field mt-12">
+              <span>Client Secret (ถ้า Google ให้มา — เก็บในเครื่องเท่านั้น)</span>
+              <input id="googleClientSecretInput" type="password" placeholder="เว้นว่างได้หากต้องการคงค่าเดิม" autocomplete="off" />
+            </label>
+            <div class="btn-row mt-12">
+              <button class="btn-ghost sm" id="openGoogleConsoleBtn" type="button">เปิด Google Cloud Console</button>
+              <button class="btn-primary sm" id="saveGoogleConfigBtn" type="button">บันทึกค่า Google</button>
+            </div>
+          </div>
         </div>
 
         <div id="authSignedInPane" class="hidden">
